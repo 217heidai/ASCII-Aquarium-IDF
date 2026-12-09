@@ -1,0 +1,7 @@
+# ESP-IDF build output and managed components
+build/
+managed_components/
+# built binaries
+*.bin
+# editor
+.vscode/
