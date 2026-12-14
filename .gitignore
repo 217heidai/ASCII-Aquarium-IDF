@@ -7,3 +7,5 @@ managed_components/
 .vscode/
 sdkconfig
 sdkconfig.old
+# WorkBuddy local project data
+.workbuddy/
