@@ -99,12 +99,15 @@ int s_lastClockSec = -1;  // clock labels refresh only when the second changes
 // which starved the AP DHCP server — no-weather test passed, full
 // firmware failed.)
 volatile bool s_uiDirty = false;
-// True once the fetch task has been started. The task is NOT started
-// in weather_init(): its 8 KB stack pushes the default heap from
-// ~27 KB to ~19 KB, which breaks AP DHCP at association time
-// (task-only failed, page-only passed). It starts only when STA
-// connects, i.e. after the AP portal DHCP has already succeeded.
-bool s_taskStarted = false;
+// True while the fetch task is running. The task is NOT started in
+// weather_init(): its 8 KB stack pushes the default heap from ~27 KB to
+// ~19 KB, which breaks AP DHCP at association time (task-only failed,
+// page-only passed). It starts only when the weather page opens while
+// STA is connected, and stops when the page closes (see weather_toggle).
+volatile bool s_taskStarted = false;
+// Set when the weather page closes: the fetch task exits its loop so its
+// stack + response buffer stop holding the DMA the AP needs to reassociate.
+static volatile bool s_taskStop = false;
 
 const char kWeekDayCh[7][4] = {"日", "一", "二", "三", "四", "五", "六"};
 const char kAirQualityCh[6][10] = {"优", "良", "轻度", "中度", "重度", "严重"};
@@ -364,6 +367,19 @@ bool fetchWeather(char* respBuf, size_t respSize) {
     return true;
 }
 
+// Sleep in 1 s slices so a stop request (s_taskStop) is honored within ~1 s
+// even during the 15 min / 60 s waits.
+static void sleepStopAware(uint32_t ms) {
+    uint32_t whole = ms / 1000;
+    for (uint32_t i = 0; i < whole && !s_taskStop; i++) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+    uint32_t rem = ms % 1000;
+    if (rem && !s_taskStop) {
+        vTaskDelay(pdMS_TO_TICKS(rem));
+    }
+}
+
 void weatherTask(void* arg) {
     (void)arg;
     // Lazy response buffer: allocated only when a fetch is about to
@@ -375,7 +391,7 @@ void weatherTask(void* arg) {
     // and the fetch is gated while a station is on the AP.)
     char* respBuf = nullptr;
     bool wasConnected = false;
-    while (true) {
+    while (!s_taskStop) {
         bool connected = wifi_sta_connected();
         if (connected && !wasConnected) {
             // (Re)connected: clear the IP adcode cache so the first
@@ -389,12 +405,12 @@ void weatherTask(void* arg) {
             // No LVGL here: just record the status; the main loop
             // applies it. (The old 5 s lock cycle starved AP DHCP.)
             setDirty();
-            vTaskDelay(pdMS_TO_TICKS(kNotReadyMs));
+            sleepStopAware(kNotReadyMs);
             continue;
         }
         if (g_settings.weatherApiKey[0] == '\0') {
             setDirty();
-            vTaskDelay(pdMS_TO_TICKS(kNotReadyMs));
+            sleepStopAware(kNotReadyMs);
             continue;
         }
         if (!respBuf) {
@@ -405,7 +421,7 @@ void weatherTask(void* arg) {
             respBuf = (char*)heap_caps_malloc(kRespBufSize, MALLOC_CAP_8BIT);
             if (!respBuf) {
                 C6_LOG("weather: no heap for response buffer");
-                vTaskDelay(pdMS_TO_TICKS(kRetryMs));
+                sleepStopAware(kRetryMs);
                 continue;
             }
         }
@@ -418,7 +434,7 @@ void weatherTask(void* arg) {
         for (int i = 0; i < 3; i++) {
             wifi_sta_list_t stas = {};
             if (esp_wifi_ap_get_sta_list(&stas) != ESP_OK || stas.num == 0) break;
-            vTaskDelay(pdMS_TO_TICKS(5000));
+            sleepStopAware(5000);
         }
         // Log the heap right before the fetch: the DNS failure
         // (getaddrinfo 202, preceded by wifi:mem fail) is a WiFi/DMA
@@ -434,15 +450,22 @@ void weatherTask(void* arg) {
             C6_LOG("weather updated %s %s°C (stack free %u)",
                    s_data.city, s_data.temp,
                    uxTaskGetStackHighWaterMark(nullptr));
-            vTaskDelay(pdMS_TO_TICKS(kRefreshMs));
+            sleepStopAware(kRefreshMs);
         } else {
             // Keep the last good data (if any) on screen.
             setDirty();
             C6_LOG("weather fetch failed (stack free %u)",
                    uxTaskGetStackHighWaterMark(nullptr));
-            vTaskDelay(pdMS_TO_TICKS(kRetryMs));
+            sleepStopAware(kRetryMs);
         }
     }
+    // Page closed: free the response buffer and clear the running flag so
+    // the AP gets its DMA back for phone reassociation.
+    if (respBuf) {
+        heap_caps_free(respBuf);
+    }
+    s_taskStarted = false;
+    vTaskDelete(NULL);
 }
 
 }  // namespace
@@ -615,6 +638,9 @@ void weather_init() {
 // DNS needs. The high-water mark is still logged in weatherTask so
 // an overflow risk stays visible.
 void weather_start_task() {
+    if (s_taskStarted) return;  // already running
+    s_taskStop = false;
+    s_taskStarted = true;
     xTaskCreate(weatherTask, "aq_wx", 2048, nullptr, 2, nullptr);
 }
 
@@ -623,6 +649,12 @@ void weather_toggle() {
     s_active = !s_active;
     lv_obj_set_hidden(s_page, !s_active);
     lvgl_port_unlock();
+    if (!s_active) {
+        // Weather page closed: stop the fetch task so its 8 KB stack and
+        // response buffer stop holding DMA — the phone can then re-associate
+        // with the AP. weather_service restarts it on the next open.
+        s_taskStop = true;
+    }
     C6_LOG("weather page %s", s_active ? "on" : "off");
 }
 
@@ -642,7 +674,6 @@ bool weather_is_active() { return s_active; }
 void weather_service() {
     if (!s_taskStarted && s_page && s_active && wifi_sta_connected()) {
         weather_start_task();
-        s_taskStarted = true;
         C6_LOG("weather task started (heap default=%u largest=%u)",
                heap_caps_get_free_size(MALLOC_CAP_DEFAULT),
                heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
