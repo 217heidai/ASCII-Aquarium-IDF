@@ -791,6 +791,7 @@ void wifi_portal_start() {
     esp_log_level_set("httpd_uri", ESP_LOG_ERROR);
     esp_log_level_set("httpd_txrx", ESP_LOG_ERROR);
     esp_log_level_set("httpd_parse", ESP_LOG_ERROR);
+    esp_log_level_set("example_dns_redirect_server", ESP_LOG_WARN);
 
     httpd_config_t httpCfg = HTTPD_DEFAULT_CONFIG();
     httpCfg.server_port = 80;

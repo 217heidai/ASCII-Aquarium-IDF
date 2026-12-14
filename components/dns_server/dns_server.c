@@ -76,7 +76,12 @@ static char *parse_dns_name(char *raw_name, char *parsed_name, size_t parsed_nam
     int name_len = 0;
 
     do {
-        int sub_name_len = *label;
+        int sub_name_len = (unsigned char)*label;
+        // shortcut: reject name-compression pointers (0xC0..) and labels over
+        // 63 bytes instead of parsing them; fine for trusted AP clients
+        if (sub_name_len > 63) {
+            return NULL;
+        }
         // (len + 1) since we are adding  a '.'
         name_len += (sub_name_len + 1);
         if (name_len > parsed_name_max_len) {
@@ -154,8 +159,12 @@ static int parse_dns_request(char *req, size_t req_len, char *dns_reply, size_t 
                 // check if the name either corresponds to the entry, or if we should answer to all queries ("*")
                 if (strcmp(h->entry[i].name, "*") == 0 || strcmp(h->entry[i].name, name) == 0) {
                     if (h->entry[i].if_key) {
+                        esp_netif_t *netif = esp_netif_get_handle_from_ifkey(h->entry[i].if_key);
+                        if (netif == NULL) {
+                            continue;  // unknown if_key: skip this rule
+                        }
                         esp_netif_ip_info_t ip_info;
-                        esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey(h->entry[i].if_key), &ip_info);
+                        esp_netif_get_ip_info(netif, &ip_info);
                         ip.addr = ip_info.ip.addr;
                         break;
                     } else if (h->entry[i].ip.addr != IPADDR_ANY) {
