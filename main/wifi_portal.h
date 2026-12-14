@@ -1,5 +1,6 @@
-// WiFi + web portal: AP "Aquarium-C6" at 192.168.4.1 with a captive portal
-// (minimal UDP DNS wildcard responder), the esp_http_server settings page,
+// WiFi + web portal: AP (SSID "Aquarium-" + chip ID, automatic) at
+// 192.168.4.1 with a captive portal
+// (official ESP-IDF dns_server component), the esp_http_server settings page,
 // STA WiFi + NTP when wifiEnabled is set in NVS.
 #pragma once
 

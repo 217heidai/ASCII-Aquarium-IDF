@@ -25,32 +25,53 @@ ST7789V2 IPS display, 4-wire SPI.
   row offset 80 at rotation 2 (mirrored)
 - Partitions: No-FS 4 MB layout (NVS 20K, otadata 8K, app0/app1 1984K each,
   coredump 64K), same as Arduino `PartitionScheme=no_fs`
+- Flash mode QIO (never DIO)
 
 ## Features
 
 12 fish species, bubbles, seaweed, octopus / seahorse / snail / jellyfish /
 Cthulhu, 4 background styles, dithered/smooth gradient, Auto Sky, rainbow,
-light schedule, small + ASCII clocks (20 glyph sets), auto-feed, BOOT-button
-feed, backlight PWM, and a Wi-Fi config portal (AP `Aquarium-C6`,
-http://192.168.4.1) with captive-portal DNS. Settings persist in NVS
-(namespace `ascii-aq`); the clock is intentionally not persisted and is
-expected to come from NTP once STA Wi-Fi is enabled.
+light schedule, small + ASCII clocks (20 glyph sets), auto-feed, backlight
+PWM, and a Wi-Fi config portal (AP `Aquarium-C6`, http://192.168.4.1) with
+captive-portal DNS. The portal has three tables (Wi-Fi, weather, aquarium)
+in one save form. Settings persist in NVS (namespace `ascii-aq`, dirty-saved
+1.2 s after a change); the clock is intentionally not persisted and comes
+from NTP once STA Wi-Fi is connected (defaults to 12:00 after reboot).
+
+BOOT button cycles pages: aquarium -> weather -> code rain -> creative
+animations -> dynamic heart -> Lorenz attractor -> boids -> aquarium.
+
+Weather page: Amap live weather (today only), city/adcode auto-located by
+public IP, fetched over plain HTTP in a background task that starts only
+when the weather page is opened (its stack/buffer would otherwise starve
+AP DHCP). An Amap Web-service key is set on the portal weather table.
 
 ## Build and flash
 
 ```sh
 source ~/esp/esp-idf/export.sh
 idf.py build
-idf.py merge-bin -o /tmp/aquarium-c6-idf-merged.bin
 ```
 
-Flash the merged image at `0x0` (e.g. via ESP Launchpad in Chrome).
-Note: flashing the merged image erases NVS (0x9000 is inside the image), so
-settings reset to defaults and must be reconfigured on the portal.
+Flash the app image only, at `0x10000` (e.g. via ESP Launchpad in Chrome),
+to keep NVS settings. Flashing a merged image at `0x0` erases NVS
+(0x9000 is inside the image), so settings reset to defaults and must be
+reconfigured on the portal.
 
 ## Notes
 
 - The display panel behaves as RGB in this stack: `rgb_ele_order` must be
   `LCD_RGB_ELEMENT_ORDER_RGB`; BGR swaps red and blue (blue shows as red).
-- Weather / Bilibili / EFC UI are not implemented yet (pending Amap key,
-  Bilibili UID, and AP/STA decisions).
+- The 240x240 canvas is a 115,200-byte DMA buffer; on this no-PSRAM board
+  DMA heap is tight, so keep LVGL buffers and network tasks small or AP
+  DHCP starves.
+
+## License
+
+GPL-3.0 (see [LICENSE](LICENSE)).
+
+The weather page (layout, weather-code map, air-quality derivation and
+image assets), code-rain, creative-animation and heartbeat pages are
+ported from [ClimbSnail/HoloCubic_AIO](https://github.com/ClimbSnail/HoloCubic_AIO)
+(GPL-3.0); see the file headers in `main/weather*`, `main/coderain*`,
+`main/ideaanim*` and `main/heartbeat*`.

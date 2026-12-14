@@ -3,7 +3,20 @@ idf_component_register(SRCS "app_main.cpp"
                             "display.cpp"
                             "settings.cpp"
                             "aquarium.cpp"
+                            "coderain.cpp"
+                            "ideaanim.cpp"
+                            "heartbeat.cpp"
+                            "lorenz.cpp"
+                            "boids.cpp"
                             "wifi_portal.cpp"
+                            "weather.cpp"
+                            "weather_img.c"
+                            "wx_font16.c"
+                            "wx_font20.c"
+                            "wx_font32.c"
+                            "lv_font_ibmplex_115.c"
+                            "lv_font_ibmplex_64.c"
                     INCLUDE_DIRS "."
                     REQUIRES esp_lcd esp_wifi esp_netif nvs_flash esp_http_server
-                             esp_timer driver lwip esp_driver_ledc esp_driver_gpio)
+                             esp_timer driver lwip esp_driver_ledc esp_driver_gpio
+                             esp_http_client cjson esp_hw_support dns_server spi_flash)

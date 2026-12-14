@@ -26,6 +26,11 @@ Sprite* display_init();
 // Set the 180-degree flip (panel mirror). flip=false means Arduino
 // rotation 2 (mirror_x + mirror_y); flip=true means no mirror.
 void display_set_flip(bool flip);
+// Mirror the image left-right (panel mirror_x, relative to the flip
+// state). For viewing through a beam-splitter glass, which flips the
+// image back. Panel-level, so it mirrors every page (aquarium, weather,
+// code rain). Takes effect immediately.
+void display_set_mirror_x(bool mirror);
 // Set backlight duty 0..100 (LEDC PWM on GPIO22).
 void display_set_backlight_duty(int duty_percent);
 // Present the canvas buffer (invalidate the LVGL canvas so esp_lvgl_port

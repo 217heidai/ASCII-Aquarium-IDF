@@ -375,7 +375,11 @@ static int gradientDitherThreshold(int x, int y, int pattern, int scale) {
 }
 static void gradientRgbAtT(const uint16_t* colors, const uint8_t* stops, int count, int t255,
                            int& r8, int& g8, int& b8) {
-    if (count <= 0) { r8 = g8 = b8 = 0; return; }
+    // Default: black. The segment loop below returns once it finds a stop
+    // >= t255; if stops[] were unsorted it could fall through, so the
+    // outputs must be defined on every path (-O2 -Werror=maybe-uninitialized).
+    r8 = g8 = b8 = 0;
+    if (count <= 0) return;
     if (t255 <= stops[0]) {
         r8 = color5To8((colors[0] >> 11) & 0x1F);
         g8 = color6To8((colors[0] >> 5) & 0x3F);

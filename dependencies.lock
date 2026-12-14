@@ -1,4 +1,14 @@
 dependencies:
+  espressif/cjson:
+    component_hash: 9372811fb197926f522c467627cf4a8e72b681e0366e17879631da801103aef3
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.7.19
   espressif/esp_lvgl_port:
     component_hash: d16fdafdd68b6bd55f824fe8b63ccfad459c67edb00442c495666afaf462951b
     dependencies:
@@ -49,9 +59,10 @@ dependencies:
       type: service
     version: 9.6.0
 direct_dependencies:
+- espressif/cjson
 - espressif/esp_lvgl_port
 - idf
 - lvgl/lvgl
-manifest_hash: f6b8a10d40266adf5a1ab9117ce5c379d4a3cf2791c17b5190a3cf4df1f34796
+manifest_hash: 4f6fdf2ae1212c9bd100b84b1bd16b11c293a19193f7fafaae59d8bdcfd0b1c4
 target: esp32c6
 version: 3.0.0

@@ -3,13 +3,22 @@
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_heap_caps.h"
+#include "esp_flash.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "esp_lvgl_port.h"
 #include "nvs_flash.h"
 
 #include "settings.h"
 #include "display.h"
 #include "aquarium.h"
+#include "coderain.h"
+#include "ideaanim.h"
+#include "heartbeat.h"
+#include "lorenz.h"
+#include "boids.h"
+#include "weather.h"
 #include "wifi_portal.h"
 #include "c6_log.h"
 
@@ -19,6 +28,11 @@ static uint32_t now_ms() {
 
 extern "C" void app_main(void) {
     C6_LOG("aquarium starting (ESP-IDF + LVGL 9)");
+    // Flash chip ID (for the QIO check): e.g. 0xEF4018 = Winbond W25Q128.
+    uint32_t flashId = 0;
+    if (esp_flash_read_id(esp_flash_default_chip, &flashId) == ESP_OK) {
+        C6_LOG("flash id=0x%06X", (unsigned)flashId);
+    }
 
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -29,10 +43,23 @@ extern "C" void app_main(void) {
     }
 
     settings_load();
+    // WiFi before display: esp_wifi_init takes DMA heap first, else LVGL
+    // leaves too little and the AP never completes association ("m f auth").
+    wifi_portal_start();
     Sprite* canvas = display_init();
     aquarium_attach_lighting();
     aquarium_init(canvas);
-    wifi_portal_start();
+    coderain_init(canvas);
+    ideaanim_init(canvas);
+    heartbeat_init(canvas);
+    lorenz_init(canvas);
+    boids_init(canvas);
+    weather_init();
+    C6_LOG("heap after weather_init: dma=%u largest=%u default=%u largest=%u",
+           heap_caps_get_free_size(MALLOC_CAP_DMA),
+           heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+           heap_caps_get_free_size(MALLOC_CAP_DEFAULT),
+           heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
 
     C6_LOG("setup done");
 
@@ -42,7 +69,7 @@ extern "C" void app_main(void) {
         float dt = (frameStart - lastFrameMs) / 1000.0f;
         lastFrameMs = frameStart;
         if (dt <= 0.0f) dt = 0.001f;
-        if (dt > 0.05f) dt = 0.05f;  // clamp a long stall to 50 ms (sketch)
+        if (dt > 0.05f) dt = 0.05f;  // clamp a long stall to 50 ms (frame is 33 ms at 30 fps)
 
         // WiFi / web / time services
         wifi_service(frameStart);
@@ -56,31 +83,98 @@ extern "C" void app_main(void) {
         aquarium_service_background_rainbow(frameStart);
         aquarium_service_auto_feed(frameStart);
 
-        // Simulation updates
-        aquarium_update_flakes(dt);
-        aquarium_update_bubbles(dt);
-        aquarium_update_fish(dt);
-        aquarium_update_octopus(frameStart, dt);
-        aquarium_update_seahorse(frameStart, dt);
-        aquarium_update_snail(frameStart, dt);
-        aquarium_update_jellyfish(frameStart, dt);
-        aquarium_keep_visitors_separated();
+        // Weather label updates (fetch task only sets a dirty flag;
+        // the labels are applied here, in the main task).
+        weather_service();
 
-        // Render + present
-        aquarium_render();
-        display_present();
+        // Simulation updates + render run only on the aquarium page. On the
+        // weather / code-rain / creative / heart pages the fish pause
+        // (clock/services/wifi keep running).
+        if (!weather_is_active()) {
+            if (coderain_is_active()) {
+                // Code rain: step at 100 ms; redraw + present only on a
+                // step, under the same LVGL lock as the aquarium render
+                // (the canvas is shared with the flush task).
+                lvgl_port_lock(0);
+                if (coderain_step(frameStart)) display_present();
+                lvgl_port_unlock();
+            } else if (ideaanim_is_active()) {
+                // Creative animations: step at 50 ms, same lock rule.
+                lvgl_port_lock(0);
+                if (ideaanim_step(frameStart)) display_present();
+                lvgl_port_unlock();
+            } else if (heartbeat_is_active()) {
+                // Dynamic heart: step at 50 ms, same lock rule.
+                lvgl_port_lock(0);
+                if (heartbeat_step(frameStart)) display_present();
+                lvgl_port_unlock();
+            } else if (lorenz_is_active()) {
+                // Lorenz attractor: step at 50 ms, same lock rule.
+                lvgl_port_lock(0);
+                if (lorenz_step(frameStart)) display_present();
+                lvgl_port_unlock();
+            } else if (boids_is_active()) {
+                // Boids flocking: step at 50 ms, same lock rule.
+                lvgl_port_lock(0);
+                if (boids_step(frameStart)) display_present();
+                lvgl_port_unlock();
+            } else {
+                aquarium_update_flakes(dt);
+                aquarium_update_bubbles(dt);
+                aquarium_update_fish(dt);
+                aquarium_update_octopus(frameStart, dt);
+                aquarium_update_seahorse(frameStart, dt);
+                aquarium_update_snail(frameStart, dt);
+                aquarium_update_jellyfish(frameStart, dt);
+                aquarium_keep_visitors_separated();
 
-        // BOOT button feeds a pellet
-        if (display_poll_boot_press(frameStart)) {
-            aquarium_spawn_flake(SCREEN_W / 2.0f, 8);
-            C6_LOG("BOOT feed");
+                // Render + present. The canvas buffer is shared with the LVGL
+                // task, which flushes it to the panel in 20-line chunks. The
+                // render writes the buffer with no lock, and the LVGL task
+                // (higher priority) can flush mid-render, so the panel shows
+                // a half-old/half-new frame: the constant flicker. Hold the
+                // lock across the render so the flush always reads a complete
+                // frame (the lock is recursive, so display_present()'s nested
+                // lock is safe; the next render blocks until the flush done).
+                lvgl_port_lock(0);
+                aquarium_render();
+                display_present();
+                lvgl_port_unlock();
+            }
         }
 
-        // Frame pacing: target ~30 fps. Floor the delay at 1 tick:
-        // pdMS_TO_TICKS() is 0 below 10 ms at 100 Hz and vTaskDelay(0)
-        // never blocks, so a slow frame spun the loop and starved IDLE.
+        // BOOT button cycles aquarium -> weather -> code rain ->
+        // creative -> heart -> lorenz -> boids -> aquarium
+        // (the old BOOT-feed is superseded; feed via the web /feed button).
+        if (display_poll_boot_press(frameStart)) {
+            if (weather_is_active()) {
+                weather_toggle();           // weather off
+                coderain_set_active(true);  // rain on
+            } else if (coderain_is_active()) {
+                coderain_set_active(false); // rain off
+                ideaanim_set_active(true);  // creative on
+            } else if (ideaanim_is_active()) {
+                ideaanim_set_active(false); // creative off
+                heartbeat_set_active(true); // heart on
+            } else if (heartbeat_is_active()) {
+                heartbeat_set_active(false); // heart off
+                lorenz_set_active(true);     // lorenz on
+            } else if (lorenz_is_active()) {
+                lorenz_set_active(false);    // lorenz off
+                boids_set_active(true);      // boids on
+            } else if (boids_is_active()) {
+                boids_set_active(false);     // boids off -> aquarium
+            } else {
+                weather_toggle();           // weather on
+            }
+        }
+
+        // Frame pacing: target ~33 fps. A full-screen flush is 115 KB of
+        // SPI DMA (~12 ms at 80 MHz). Floor the delay at
+        // 1 tick (1 ms at 1000 Hz, so pdMS_TO_TICKS is exact): a slow frame
+        // must not spin the loop and starve IDLE.
         uint32_t elapsed = now_ms() - frameStart;
-        TickType_t delayTicks = pdMS_TO_TICKS(elapsed < 33 ? 33 - elapsed : 1);
+        TickType_t delayTicks = pdMS_TO_TICKS(elapsed < 30 ? 30 - elapsed : 1);
         vTaskDelay(delayTicks ? delayTicks : 1);
     }
 }

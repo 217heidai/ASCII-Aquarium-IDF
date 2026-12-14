@@ -20,7 +20,7 @@
 #include "lvgl.h"
 
 #define LCD_HOST SPI2_HOST
-#define LCD_PIXEL_CLOCK_HZ (40 * 1000 * 1000)
+#define LCD_PIXEL_CLOCK_HZ (80 * 1000 * 1000)  // fix20: 40 -> 80 MHz, flush ~23 -> ~12 ms; if the screen garbles, revert to 40 MHz
 
 static esp_lcd_panel_handle_t s_panel = nullptr;
 static lv_obj_t* s_canvas = nullptr;
@@ -76,7 +76,14 @@ Sprite* display_init() {
     lvgl_port_display_cfg_t disp_cfg = {};
     disp_cfg.io_handle = io_handle;
     disp_cfg.panel_handle = s_panel;
-    disp_cfg.buffer_size = SCREEN_W * 40;
+    // 20 lines (9600 B DMA). fix24 cut this to 10 for DMA headroom,
+    // but that costs fps and the user asked for a fix that doesn't.
+    // fix25 restores 20 and frees the DMA elsewhere instead: the
+    // weather response buffer (4 KB) now uses MALLOC_CAP_8BIT, the
+    // same non-DMA trick the 115 KB canvas already uses (see below).
+    // Baseline DMA ~12.6 KB, and the fetch is still gated on AP
+    // stations (see weather.cpp), so DHCP keeps its window.
+    disp_cfg.buffer_size = SCREEN_W * 20;
     disp_cfg.double_buffer = false;
     disp_cfg.hres = SCREEN_W;
     disp_cfg.vres = SCREEN_H;
@@ -95,8 +102,12 @@ Sprite* display_init() {
     (void)disp;
 
     // ---- Full-screen canvas backed by our own RGB565 buffer ----
+    // CPU-only: LVGL copies it into the small DMA draw buffer, which is
+    // what goes out via SPI DMA. No MALLOC_CAP_DMA here — the 115 KB
+    // canvas used to starve WiFi's management-frame TX buffer, so the
+    // AP logged "m f auth" forever and never completed association.
     s_canvas_buf = (uint16_t*)heap_caps_malloc(SCREEN_W * SCREEN_H * 2,
-                                               MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+                                               MALLOC_CAP_8BIT);
     assert(s_canvas_buf);
     memset(s_canvas_buf, 0, SCREEN_W * SCREEN_H * 2);
 
@@ -141,17 +152,24 @@ Sprite* display_init() {
 
     // ---- Initial flip from NVS ----
     display_set_flip(g_settings.displayFlip180);
+    display_set_mirror_x(g_settings.displayMirrorX);
 
     C6_LOG("display init ok (LVGL 9, ST7789 BGR, 240x240)");
     return s_sprite;
 }
 
-void display_set_flip(bool flip) {
+static bool s_flip180 = false;
+static bool s_mirror_x = false;
+
+static void apply_orientation() {
     if (!s_panel) return;
     // flip=false -> Arduino rotation 2 (mirror both axes);
     // flip=true  -> Arduino rotation 0 (no mirror).
-    bool mirror = !flip;
-    esp_lcd_panel_mirror(s_panel, mirror, mirror);
+    bool mirror = !s_flip180;
+    // Mirror X is relative to the flip state: it flips the image
+    // left-right as currently shown. mirror_y and the row offset follow
+    // the flip only.
+    esp_lcd_panel_mirror(s_panel, mirror ^ s_mirror_x, mirror);
     // Row offset follows the mirror: the ST7789 is a 240x320 controller
     // but this panel is 240x240. TFT_eSPI uses rowstart=80 for rotation 2
     // (mirrored) and rowstart=0 for rotation 0. Without it the image is
@@ -162,6 +180,16 @@ void display_set_flip(bool flip) {
         lv_obj_invalidate(s_canvas);
         lvgl_port_unlock();
     }
+}
+
+void display_set_flip(bool flip) {
+    s_flip180 = flip;
+    apply_orientation();
+}
+
+void display_set_mirror_x(bool mirror) {
+    s_mirror_x = mirror;
+    apply_orientation();
 }
 
 void display_set_backlight_duty(int duty_percent) {

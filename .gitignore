@@ -5,3 +5,5 @@ managed_components/
 *.bin
 # editor
 .vscode/
+sdkconfig
+sdkconfig.old

@@ -179,6 +179,7 @@ void settings_load() {
             s.autoSkyEnabled = false;
         }
         readBool(h, "disp_flip", s.displayFlip180);
+        readBool(h, "disp_mirr", s.displayMirrorX);
         readI32(h, "lcd_brite", s.lcdBacklightBrightness);
         readBool(h, "amb_on", s.ambientLightEnabled);
         readI32(h, "amb_brite", s.ambientLightBrightness);
@@ -201,7 +202,6 @@ void settings_load() {
         readU16(h, "clk_a_col", s.asciiClockColor);
         readBool(h, "clk_s_rn", s.smallClockRainbow);
         readBool(h, "clk_a_rn", s.asciiClockRainbow);
-        readI32(h, "tz_idx", s.timezoneIndex);
         readI32(h, "clk_year", s.clockYear);
         readI32(h, "clk_month", s.clockMonth);
         readI32(h, "clk_day", s.clockDay);
@@ -210,6 +210,9 @@ void settings_load() {
         readBool(h, "wifi_on", s.wifiEnabled);
         readStr(h, "wifi_ssid", s.wifiSsid, sizeof(s.wifiSsid));
         readStr(h, "wifi_pass", s.wifiPass, sizeof(s.wifiPass));
+        readStr(h, "wx_key", s.weatherApiKey, sizeof(s.weatherApiKey));
+        readStr(h, "wx_city", s.weatherCity, sizeof(s.weatherCity));
+        readStr(h, "ap_pass", s.apPass, sizeof(s.apPass));
         // "flowers" is used only when it is exactly sizeof(pixelFlowers).
         size_t flowerLen = 0;
         if (nvs_get_blob(h, "flowers", NULL, &flowerLen) == ESP_OK &&
@@ -254,9 +257,8 @@ void settings_load() {
     if (s.clockDisplayStyle > 1) s.clockDisplayStyle = 0;  // sketch: SMALL_TEXT
     if (s.clockSmallPosition > 1) s.clockSmallPosition = 0;  // sketch: TOP
     s.asciiClockFontIndex = clampVal<uint8_t>(s.asciiClockFontIndex, 0, 19);
-    // Sketch table has 30 entries (0..29); port-spec §6.3 says 31, but a
-    // line-by-line read of timezoneOptions[] counts 30.
-    s.timezoneIndex = clampVal(s.timezoneIndex, 0, 29);
+    // A saved SSID means STA is on (same rule as the portal save).
+    if (s.wifiSsid[0] != '\0') s.wifiEnabled = true;
     if (!s.wifiEnabled) s.clockUseInternetTime = false;
     s.clockYear = clampVal(s.clockYear, 2024, 2099);
     s.clockMonth = clampVal(s.clockMonth, 1, 12);
@@ -297,6 +299,7 @@ void settings_save() {
     nvs_set_u16(h, "sky_ss", s.autoSkySunsetColor);
     nvs_set_u16(h, "sky_nt", s.autoSkyNightColor);
     writeBool(h, "disp_flip", s.displayFlip180);
+    writeBool(h, "disp_mirr", s.displayMirrorX);
     nvs_set_i32(h, "lcd_brite", s.lcdBacklightBrightness);
     writeBool(h, "amb_on", s.ambientLightEnabled);
     nvs_set_i32(h, "amb_brite", s.ambientLightBrightness);
@@ -319,11 +322,13 @@ void settings_save() {
     nvs_set_u16(h, "clk_a_col", s.asciiClockColor);
     writeBool(h, "clk_s_rn", s.smallClockRainbow);
     writeBool(h, "clk_a_rn", s.asciiClockRainbow);
-    nvs_set_i32(h, "tz_idx", s.timezoneIndex);
     // Clock time is intentionally not persisted: it comes from NTP.
     writeBool(h, "wifi_on", s.wifiEnabled);
     nvs_set_str(h, "wifi_ssid", s.wifiSsid);
     nvs_set_str(h, "wifi_pass", s.wifiPass);
+    nvs_set_str(h, "wx_key", s.weatherApiKey);
+    nvs_set_str(h, "wx_city", s.weatherCity);
+    nvs_set_str(h, "ap_pass", s.apPass);
     nvs_set_blob(h, "flowers", s.pixelFlowers, sizeof(s.pixelFlowers));
     err = nvs_commit(h);
     nvs_close(h);

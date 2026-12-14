@@ -43,6 +43,7 @@ struct Settings {
     uint16_t autoSkyNightColor = rgb565(108, 6, 220);
     // Display / lighting
     bool displayFlip180 = false;
+    bool displayMirrorX = false;  // left-right mirror (beam-splitter glass)
     int lcdBacklightBrightness = 100;   // 10..100 %
     bool ambientLightEnabled = false;   // C6: no RGB LED, kept for NVS compat
     int ambientLightBrightness = 45;    // 10..100 %
@@ -66,7 +67,6 @@ struct Settings {
     uint16_t asciiClockColor = rgb565(0, 20, 95);
     bool smallClockRainbow = false;
     bool asciiClockRainbow = false;
-    int timezoneIndex = 5;  // Central
     int clockYear = 2026;
     int clockMonth = 1;
     int clockDay = 1;
@@ -76,6 +76,11 @@ struct Settings {
     bool wifiEnabled = false;
     char wifiSsid[33] = "";
     char wifiPass[65] = "";
+    // AP password, set from the portal; empty = the AP starts open.
+    char apPass[65] = "";
+    // Weather (Amap): key is the user's Web-service key, city is the adcode.
+    char weatherApiKey[65] = "";
+    char weatherCity[16] = "";  // adcode; empty = auto-detect from IP
     // Flowers (persisted as one blob; must be exactly sizeof(pixelFlowers)).
     // Defaults are the sketch's kDefaultPixelFlowers (verbatim).
     PixelFlowerSpec pixelFlowers[3] = {

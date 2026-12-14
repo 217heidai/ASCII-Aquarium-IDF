@@ -16,3 +16,4 @@ dependencies:
   #   public: true
   lvgl/lvgl: ==9.6.0
   espressif/esp_lvgl_port: ==2.9.3
+  espressif/cjson: "==1.7.19"
