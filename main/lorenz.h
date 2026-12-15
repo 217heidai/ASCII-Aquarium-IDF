@@ -6,9 +6,7 @@
 // white polyline into the shared canvas. No network, no task, no heap:
 // all state is static. The original kept 3000 float points (36 KB);
 // this port keeps 1000 fixed-point points (~6 KB) so it fits the
-// ~28 KB default heap left after display init. BOOT cycles aquarium
-// -> weather -> code rain -> creative -> heart -> lorenz -> boids ->
-// aquarium.
+// ~28 KB default heap left after display init.
 #pragma once
 
 #include <stdint.h>

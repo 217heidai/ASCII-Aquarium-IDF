@@ -18,6 +18,7 @@
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_lvgl_port.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
@@ -30,12 +31,17 @@
 
 #include "aquarium.h"
 #include "boids.h"
+#include "fireworks.h"
+#include "christmas.h"
 #include "c6_log.h"
 #include "coderain.h"
 #include "display.h"
 #include "dns_server.h"
 #include "heartbeat.h"
-#include "ideaanim.h"
+#include "clock.h"
+#include "starfield.h"
+#include "molecules.h"
+#include "cube.h"
 #include "lorenz.h"
 #include "settings.h"
 #include "weather.h"
@@ -262,10 +268,15 @@ void sendPage(httpd_req_t* req, bool saved) {
     sendChunk(req, "<a href=\"/page?p=aquarium\"><button type=\"button\">鱼缸</button></a> ");
     sendChunk(req, "<a href=\"/page?p=weather\"><button type=\"button\">天气</button></a> ");
     sendChunk(req, "<a href=\"/page?p=coderain\"><button type=\"button\">代码雨</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=creative\"><button type=\"button\">创意</button></a> ");
+    sendChunk(req, "<a href=\"/page?p=clock\"><button type=\"button\">时钟</button></a> ");
+    sendChunk(req, "<a href=\"/page?p=starfield\"><button type=\"button\">星空</button></a> ");
+    sendChunk(req, "<a href=\"/page?p=molecules\"><button type=\"button\">分子</button></a> ");
+    sendChunk(req, "<a href=\"/page?p=cube\"><button type=\"button\">立方体</button></a> ");
     sendChunk(req, "<a href=\"/page?p=heart\"><button type=\"button\">爱心</button></a> ");
     sendChunk(req, "<a href=\"/page?p=lorenz\"><button type=\"button\">Lorenz</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=boids\"><button type=\"button\">Boids</button></a>");
+    sendChunk(req, "<a href=\"/page?p=boids\"><button type=\"button\">Boids</button></a> ");
+    sendChunk(req, "<a href=\"/page?p=fireworks\"><button type=\"button\">烟花</button></a> ");
+    sendChunk(req, "<a href=\"/page?p=christmas\"><button type=\"button\">圣诞树</button></a>");
     sendChunk(req, "</td></tr>");
     sendChunk(req, "<tr><td>旋转 180°</td><td><input type=\"checkbox\" name=\"flip\" value=\"1\"");
     if (s.displayFlip180) sendChunk(req, " checked");
@@ -542,19 +553,46 @@ esp_err_t handleSave(httpd_req_t* req) {
     return ESP_OK;
 }
 
+// Current page, derived from the live flags rather than a cached name, so
+// BOOT-button cycling and the web API stay in sync. Used by /status below.
+static const char* currentPageName() {
+    if (weather_is_active()) return "weather";
+    if (coderain_is_active()) return "coderain";
+    if (clock_is_active()) return "clock";
+    if (starfield_is_active()) return "starfield";
+    if (molecules_is_active()) return "molecules";
+    if (cube_is_active()) return "cube";
+    if (heartbeat_is_active()) return "heart";
+    if (lorenz_is_active()) return "lorenz";
+    if (boids_is_active()) return "boids";
+    if (fireworks_is_active()) return "fireworks";
+    if (christmas_is_active()) return "christmas";
+    return "aquarium";
+}
+
 // Switch the device's displayed page from the web portal (BOOT short-press
 // cycles the same pages). Turns every page off, then turns on the named
 // one; "aquarium" means all off (the aquarium is the default page). The
-// set_active/toggle calls are safe from the HTTP task: the animation pages
-// only flip a flag, and weather_toggle takes the LVGL lock itself.
+// set_active/toggle calls run under the LVGL lock: fireworks and christmas
+// free their page state here, while their _step uses it under the same lock
+// in the main loop. The lock is recursive, so weather_toggle's own lock is
+// fine. Both _step functions retry the allocation every frame, which makes a
+// short LPRAM shortage self-healing.
 void setDevicePage(const char* name) {
     bool weather = strcmp(name, "weather") == 0;
+    lvgl_port_lock(0);
     if (weather_is_active() != weather) weather_toggle();
     coderain_set_active(strcmp(name, "coderain") == 0);
-    ideaanim_set_active(strcmp(name, "creative") == 0);
+    clock_set_active(strcmp(name, "clock") == 0);
+    starfield_set_active(strcmp(name, "starfield") == 0);
+    molecules_set_active(strcmp(name, "molecules") == 0);
+    cube_set_active(strcmp(name, "cube") == 0);
     heartbeat_set_active(strcmp(name, "heart") == 0);
     lorenz_set_active(strcmp(name, "lorenz") == 0);
     boids_set_active(strcmp(name, "boids") == 0);
+    fireworks_set_active(strcmp(name, "fireworks") == 0);
+    christmas_set_active(strcmp(name, "christmas") == 0);
+    lvgl_port_unlock();
     C6_LOG("web page -> %s", name);
 }
 
@@ -567,6 +605,34 @@ esp_err_t handlePage(httpd_req_t* req) {
         }
     }
     redirectSaved(req);
+    return ESP_OK;
+}
+
+// Read-only diagnostics for the automated test suite. No persistent state:
+// on the C6 the default heap is DMA-capable, so even a small static buffer
+// would permanently cost the AP its association memory.
+esp_err_t handleStatus(httpd_req_t* req) {
+    wifi_sta_list_t stas = {};
+    int staCount = esp_wifi_ap_get_sta_list(&stas) == ESP_OK ? (int)stas.num : -1;
+    char buf[256];
+    int len = snprintf(buf, sizeof(buf),
+        "{\"page\":\"%s\",\"uptime_ms\":%u,\"sta_connected\":%s,"
+        "\"dma_free\":%u,\"dma_largest\":%u,"
+        "\"rtcram_free\":%u,"
+        "\"default_free\":%u,\"default_largest\":%u,\"ap_stations\":%d}\n",
+        currentPageName(), (unsigned)nowMs(),
+        wifi_sta_connected() ? "true" : "false",
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_RTCRAM),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_DEFAULT),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT),
+        staCount);
+    // Close after each response, like sendPage: an idle keep-alive socket
+    // pins DMA buffers that AP auth/DHCP needs.
+    httpd_resp_set_hdr(req, "Connection", "close");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, buf, len);
     return ESP_OK;
 }
 
@@ -737,7 +803,9 @@ void wifi_portal_start() {
     cfg.dynamic_tx_buf_num = 16;
     // Diagnostic: free DMA heap here decides whether WiFi can allocate
     // a management-frame TX buffer for the auth response ("m f auth"
-    // with no join = starved). The canvas no longer takes DMA heap.
+    // with no join = starved). The 115 KB canvas already took its share at
+    // display init; per-page state lives in RTCRAM, so this reading is the
+    // real headroom the AP has to work with.
     C6_LOG("heap before wifi: dma=%u largest=%u default=%u",
            heap_caps_get_free_size(MALLOC_CAP_DMA),
            heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
@@ -806,11 +874,13 @@ void wifi_portal_start() {
         httpd_uri_t feed = {"/feed", HTTP_GET, handleFeed, nullptr};
         httpd_uri_t cycleBg = {"/cycle-bg", HTTP_GET, handleCycleBg, nullptr};
         httpd_uri_t page = {"/page", HTTP_GET, handlePage, nullptr};
+        httpd_uri_t status = {"/status", HTTP_GET, handleStatus, nullptr};
         httpd_register_uri_handler(server, &root);
         httpd_register_uri_handler(server, &save);
         httpd_register_uri_handler(server, &feed);
         httpd_register_uri_handler(server, &cycleBg);
         httpd_register_uri_handler(server, &page);
+        httpd_register_uri_handler(server, &status);
         httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, handle404);
     }
 

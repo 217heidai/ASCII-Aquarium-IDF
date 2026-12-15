@@ -4,7 +4,6 @@
 // GPL-3.0, so this is a fresh implementation against the project's
 // Sprite API, not a copy of AIO's code. No network, no task, no heap:
 // 20 falling columns drawn into the shared canvas, stepped every 100 ms.
-// BOOT cycles aquarium -> weather -> code rain -> aquarium.
 #pragma once
 
 #include <stdint.h>

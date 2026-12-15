@@ -14,10 +14,15 @@
 #include "display.h"
 #include "aquarium.h"
 #include "coderain.h"
-#include "ideaanim.h"
+#include "clock.h"
+#include "starfield.h"
+#include "molecules.h"
+#include "cube.h"
 #include "heartbeat.h"
 #include "lorenz.h"
 #include "boids.h"
+#include "fireworks.h"
+#include "christmas.h"
 #include "weather.h"
 #include "wifi_portal.h"
 #include "c6_log.h"
@@ -50,10 +55,15 @@ extern "C" void app_main(void) {
     aquarium_attach_lighting();
     aquarium_init(canvas);
     coderain_init(canvas);
-    ideaanim_init(canvas);
+    clock_init(canvas);
+    starfield_init(canvas);
+    molecules_init(canvas);
+    cube_init(canvas);
     heartbeat_init(canvas);
     lorenz_init(canvas);
     boids_init(canvas);
+    fireworks_init(canvas);
+    christmas_init(canvas);
     weather_init();
     C6_LOG("heap after weather_init: dma=%u largest=%u default=%u largest=%u",
            heap_caps_get_free_size(MALLOC_CAP_DMA),
@@ -88,8 +98,7 @@ extern "C" void app_main(void) {
         weather_service();
 
         // Simulation updates + render run only on the aquarium page. On the
-        // weather / code-rain / creative / heart pages the fish pause
-        // (clock/services/wifi keep running).
+        // other pages the fish pause (clock/services/wifi keep running).
         if (!weather_is_active()) {
             if (coderain_is_active()) {
                 // Code rain: step at 100 ms; redraw + present only on a
@@ -98,10 +107,22 @@ extern "C" void app_main(void) {
                 lvgl_port_lock(0);
                 if (coderain_step(frameStart)) display_present();
                 lvgl_port_unlock();
-            } else if (ideaanim_is_active()) {
-                // Creative animations: step at 50 ms, same lock rule.
+            } else if (clock_is_active()) {
+                // Clock face: step at 50 ms, same lock rule.
                 lvgl_port_lock(0);
-                if (ideaanim_step(frameStart)) display_present();
+                if (clock_step(frameStart)) display_present();
+                lvgl_port_unlock();
+            } else if (starfield_is_active()) {
+                lvgl_port_lock(0);
+                if (starfield_step(frameStart)) display_present();
+                lvgl_port_unlock();
+            } else if (molecules_is_active()) {
+                lvgl_port_lock(0);
+                if (molecules_step(frameStart)) display_present();
+                lvgl_port_unlock();
+            } else if (cube_is_active()) {
+                lvgl_port_lock(0);
+                if (cube_step(frameStart)) display_present();
                 lvgl_port_unlock();
             } else if (heartbeat_is_active()) {
                 // Dynamic heart: step at 50 ms, same lock rule.
@@ -117,6 +138,14 @@ extern "C" void app_main(void) {
                 // Boids flocking: step at 50 ms, same lock rule.
                 lvgl_port_lock(0);
                 if (boids_step(frameStart)) display_present();
+                lvgl_port_unlock();
+            } else if (fireworks_is_active()) {
+                lvgl_port_lock(0);
+                if (fireworks_step(frameStart)) display_present();
+                lvgl_port_unlock();
+            } else if (christmas_is_active()) {
+                lvgl_port_lock(0);
+                if (christmas_step(frameStart)) display_present();
                 lvgl_port_unlock();
             } else {
                 aquarium_update_flakes(dt);
@@ -143,18 +172,30 @@ extern "C" void app_main(void) {
             }
         }
 
-        // BOOT button cycles aquarium -> weather -> code rain ->
-        // creative -> heart -> lorenz -> boids -> aquarium
-        // (the old BOOT-feed is superseded; feed via the web /feed button).
+        // BOOT button cycles the README page order; feed via /feed.
+        // Same LVGL lock as setDevicePage(): both call *_set_active(), which
+        // free the fireworks/christmas page state, and weather_toggle()
+        // flips s_active. The lock is recursive, so weather_toggle's own
+        // nested lock is fine.
         if (display_poll_boot_press(frameStart)) {
+            lvgl_port_lock(0);
             if (weather_is_active()) {
                 weather_toggle();           // weather off
                 coderain_set_active(true);  // rain on
             } else if (coderain_is_active()) {
                 coderain_set_active(false); // rain off
-                ideaanim_set_active(true);  // creative on
-            } else if (ideaanim_is_active()) {
-                ideaanim_set_active(false); // creative off
+                clock_set_active(true);     // clock on
+            } else if (clock_is_active()) {
+                clock_set_active(false);
+                starfield_set_active(true);
+            } else if (starfield_is_active()) {
+                starfield_set_active(false);
+                molecules_set_active(true);
+            } else if (molecules_is_active()) {
+                molecules_set_active(false);
+                cube_set_active(true);
+            } else if (cube_is_active()) {
+                cube_set_active(false);
                 heartbeat_set_active(true); // heart on
             } else if (heartbeat_is_active()) {
                 heartbeat_set_active(false); // heart off
@@ -163,10 +204,17 @@ extern "C" void app_main(void) {
                 lorenz_set_active(false);    // lorenz off
                 boids_set_active(true);      // boids on
             } else if (boids_is_active()) {
-                boids_set_active(false);     // boids off -> aquarium
+                boids_set_active(false);        // boids off
+                fireworks_set_active(true);     // fireworks on
+            } else if (fireworks_is_active()) {
+                fireworks_set_active(false);    // fireworks off
+                christmas_set_active(true);     // christmas on
+            } else if (christmas_is_active()) {
+                christmas_set_active(false);    // christmas off -> aquarium
             } else {
                 weather_toggle();           // weather on
             }
+            lvgl_port_unlock();
         }
 
         // Frame pacing: target ~33 fps. A full-screen flush is 115 KB of

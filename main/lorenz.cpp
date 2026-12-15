@@ -4,7 +4,7 @@
 // recenters by summing them all; this port keeps a 1000-point
 // circular buffer of int16 fixed-point (x100) points and a running
 // centroid sum, and computes cos/sin once per frame (same pattern as
-// the 3D cube in ideaanim.cpp).
+// the cube page in cube.cpp).
 #include "lorenz.h"
 #include "gfx.h"
 #include "display.h"  // SCREEN_W / SCREEN_H
@@ -98,7 +98,7 @@ bool lorenz_step(uint32_t now_ms) {
     }
     s_angle += 0.01f;
 
-    // Rotate once per frame (same pattern as the ideaanim cube).
+    // Rotate once per frame (same pattern as the cube page).
     float cy = cosf(s_angle), sy = sinf(s_angle);
     float cx = (float)s_sumX / (100.0f * s_count);
     float cyy = (float)s_sumY / (100.0f * s_count);

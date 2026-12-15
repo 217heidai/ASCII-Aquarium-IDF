@@ -78,11 +78,12 @@ Sprite* display_init() {
     disp_cfg.panel_handle = s_panel;
     // 20 lines (9600 B DMA). fix24 cut this to 10 for DMA headroom,
     // but that costs fps and the user asked for a fix that doesn't.
-    // fix25 restores 20 and frees the DMA elsewhere instead: the
-    // weather response buffer (4 KB) now uses MALLOC_CAP_8BIT, the
-    // same non-DMA trick the 115 KB canvas already uses (see below).
-    // Baseline DMA ~12.6 KB, and the fetch is still gated on AP
-    // stations (see weather.cpp), so DHCP keeps its window.
+    // fix25 restores 20 and frees the DMA elsewhere instead: WiFi's
+    // static RX buffers were cut, and the weather response buffer plus
+    // the animation pages' state now prefer RTCRAM (LPRAM) — on the C6
+    // it is the only heap type without the DMA cap. Baseline DMA
+    // ~12.6 KB, and the fetch is still gated on AP stations (see
+    // weather.cpp), so DHCP keeps its window.
     disp_cfg.buffer_size = SCREEN_W * 20;
     disp_cfg.double_buffer = false;
     disp_cfg.hres = SCREEN_W;
@@ -103,9 +104,12 @@ Sprite* display_init() {
 
     // ---- Full-screen canvas backed by our own RGB565 buffer ----
     // CPU-only: LVGL copies it into the small DMA draw buffer, which is
-    // what goes out via SPI DMA. No MALLOC_CAP_DMA here — the 115 KB
-    // canvas used to starve WiFi's management-frame TX buffer, so the
-    // AP logged "m f auth" forever and never completed association.
+    // what goes out via SPI DMA. MALLOC_CAP_8BIT does NOT avoid DMA here:
+    // on the C6 every normal RAM heap carries MALLOC_CAP_DMA (see
+    // components/heap/port/esp32c6/memory_layout.c). This 115 KB is taken
+    // once at boot, so it is already baked into the ~12.6 KB DMA baseline;
+    // what keeps the AP alive is the reduced WiFi buffer counts in
+    // wifi_init_config_t and moving per-page state to RTCRAM (LPRAM).
     s_canvas_buf = (uint16_t*)heap_caps_malloc(SCREEN_W * SCREEN_H * 2,
                                                MALLOC_CAP_8BIT);
     assert(s_canvas_buf);

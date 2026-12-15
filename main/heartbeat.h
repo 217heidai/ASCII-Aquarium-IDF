@@ -7,8 +7,6 @@
 // absent on this board (acceleration is always 0). No network, no task,
 // no heap: particle state is static. AIO used 81 particles (81^2 pair
 // interactions per frame); cut to 45 for soft-float (the C6 has no FPU).
-// BOOT cycles aquarium -> weather -> code rain -> creative -> heart ->
-// lorenz -> boids -> aquarium.
 #pragma once
 
 #include <stdint.h>

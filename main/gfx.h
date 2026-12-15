@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
 
 // TFT_eSPI colour constants (same values as TFT_eSPI.h)
 #define TFT_BLACK       0x0000
@@ -66,6 +67,8 @@ static inline uint16_t scaleRgb565(uint16_t color, float brightness) {
     uint16_t b = (uint16_t)((color & 0x1F) * brightness);
     return (uint16_t)((r << 11) | (g << 5) | b);
 }
+// Uniform random colour (AIO's randomColor).
+static inline uint16_t randRgb565() { return (uint16_t)rand(); }
 
 class Sprite {
 public:

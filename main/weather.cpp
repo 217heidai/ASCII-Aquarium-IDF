@@ -42,9 +42,12 @@ namespace {
 constexpr uint32_t kRefreshMs = 900000;      // 15 min (HoloCubic default)
 constexpr uint32_t kRetryMs = 60000;         // retry 60 s after a failure
 constexpr uint32_t kNotReadyMs = 5000;       // re-check STA/key every 5 s
-constexpr int kHttpTimeoutMs = 10000;
+// Kept short so closing the page returns the RTCRAM stack + response buffer
+// to the LPRAM heap quickly: the DNS/connect path has no data event to abort
+// on. Neither allocation costs DMA now.
+constexpr int kHttpTimeoutMs = 5000;
 // Response buffer for Amap JSON. Was 8192, but after STA connects the
-// default heap's largest free block is only ~6 KB (task stack 8 KB +
+// default heap's largest free block is only ~6 KB (task stack 2 KB +
 // STA/NTP), so the 8 KB malloc failed ("no heap for response buffer")
 // and weather never fetched. Live-only now (~250 B). fix29: 2048, not
 // 4096 — the 4 KB buffer sat in DMA-capable RAM and the fetch's DMA
@@ -99,15 +102,25 @@ int s_lastClockSec = -1;  // clock labels refresh only when the second changes
 // which starved the AP DHCP server — no-weather test passed, full
 // firmware failed.)
 volatile bool s_uiDirty = false;
-// True while the fetch task is running. The task is NOT started in
-// weather_init(): its 8 KB stack pushes the default heap from ~27 KB to
-// ~19 KB, which breaks AP DHCP at association time (task-only failed,
-// page-only passed). It starts only when the weather page opens while
-// STA is connected, and stops when the page closes (see weather_toggle).
+// True while the fetch task exists. It is NOT started in weather_init():
+// starting it early broke AP DHCP at association time (task-only failed,
+// page-only passed). It starts only when the weather page opens while STA
+// is connected, and is torn down when the page closes.
 volatile bool s_taskStarted = false;
-// Set when the weather page closes: the fetch task exits its loop so its
-// stack + response buffer stop holding the DMA the AP needs to reassociate.
+// Set when the weather page closes: the fetch task exits its loop.
 static volatile bool s_taskStop = false;
+
+// Task stack + TCB live in RTCRAM (LPRAM), the only C6 memory type without
+// MALLOC_CAP_DMA, so this 2 KB stack no longer comes out of the DMA heap
+// the AP needs. Allocated on page open and freed by weather_service();
+// creation and deletion both happen in the main loop, gated by
+// s_taskFinished, so the static buffers can never be reused while the
+// task is still running on them.
+constexpr uint32_t kTaskStackBytes = 2048;
+static StackType_t* s_taskStack = nullptr;
+static StaticTask_t* s_taskTcb = nullptr;
+static TaskHandle_t s_taskHandle = nullptr;
+static volatile bool s_taskFinished = false;
 
 const char kWeekDayCh[7][4] = {"日", "一", "二", "三", "四", "五", "六"};
 const char kAirQualityCh[6][10] = {"优", "良", "轻度", "中度", "重度", "严重"};
@@ -414,11 +427,13 @@ void weatherTask(void* arg) {
             continue;
         }
         if (!respBuf) {
-            // MALLOC_CAP_8BIT (non-DMA), not plain malloc. The default
-            // heap is DMA-capable on this chip, so the old malloc took
-            // 4 KB of the DMA heap the AP's DHCP needs. Same trick as
-            // the 115 KB canvas in display.cpp.
-            respBuf = (char*)heap_caps_malloc(kRespBufSize, MALLOC_CAP_8BIT);
+            // Prefer RTC fast memory (LPRAM). On the C6 every RAM-type
+            // heap carries MALLOC_CAP_DMA, so MALLOC_CAP_8BIT alone still
+            // takes the 4 KB of DMA that AP DHCP needs; RTCRAM is the only
+            // type without that cap. Fall back to normal RAM if short.
+            respBuf = (char*)heap_caps_malloc_prefer(
+                kRespBufSize, 2,
+                (uint32_t)MALLOC_CAP_RTCRAM, (uint32_t)MALLOC_CAP_8BIT);
             if (!respBuf) {
                 C6_LOG("weather: no heap for response buffer");
                 sleepStopAware(kRetryMs);
@@ -459,13 +474,15 @@ void weatherTask(void* arg) {
             sleepStopAware(kRetryMs);
         }
     }
-    // Page closed: free the response buffer and clear the running flag so
-    // the AP gets its DMA back for phone reassociation.
+    // Page closed: free the response buffer, then suspend instead of
+    // deleting ourselves. weather_service() (main loop) deletes the task
+    // and frees the RTCRAM stack/TCB, so no static buffer is reused while
+    // the task still runs on it. vTaskSuspend(nullptr) never returns.
     if (respBuf) {
         heap_caps_free(respBuf);
     }
-    s_taskStarted = false;
-    vTaskDelete(NULL);
+    s_taskFinished = true;
+    vTaskSuspend(nullptr);
 }
 
 }  // namespace
@@ -621,27 +638,53 @@ void weather_create_page() {
 
 void weather_init() {
     // Page only. The fetch task is NOT started here, nor at STA
-    // connect: its 10 KB stack + 4 KB response buffer sit in
-    // DMA-capable RAM and break AP DHCP (fix27: phone associates
-    // and weather fetches, but DHCP times out). weather_service()
-    // starts it only when the weather page is opened, after the
-    // portal DHCP has already succeeded.
+    // connect: the fetch's DNS/HTTP allocations still draw DMA during
+    // association, where the canvas leaves little headroom (fix27: phone
+    // associates and weather fetches, but DHCP times out). Stack and
+    // response buffer are in RTCRAM now. weather_service() starts the
+    // task only when the weather page opens, after portal DHCP succeeded.
     weather_create_page();
 }
 
 // Start only the fetch task, without creating the LVGL page.
 // The decoupled task touches no LVGL object.
-// Stack is 2048 words (8 KB), not 2560: fix27/fix28 logs show the
-// task's peak stack is ~1404 words (~5.5 KB; high-water mark ~1156
-// words free of 2560), so 2048 leaves ~644 words of headroom above
-// the observed peak while freeing 512 words (2 KB) of DMA the fetch's
-// DNS needs. The high-water mark is still logged in weatherTask so
-// an overflow risk stays visible.
+// Stack is 2048 bytes, not 2560: ESP-IDF FreeRTOS takes usStackDepth in
+// bytes (StackType_t is 1 byte on this port), unlike vanilla FreeRTOS's
+// words. fix27/fix28 logs show the task's peak is ~1404 bytes (high-water
+// ~1156 free of 2560), so 2048 leaves ~644 bytes of headroom. It now comes
+// from RTCRAM via xTaskCreateStatic instead of xTaskCreate's DMA-capable
+// heap, so opening this page no longer costs the AP any DMA. No fallback
+// to normal RAM: that would put the stack straight back into DMA. If LPRAM
+// is short we simply don't start; weather_service retries next loop. The
+// high-water mark is still logged in weatherTask so an overflow risk stays
+// visible.
 void weather_start_task() {
     if (s_taskStarted) return;  // already running
+    if (!s_taskStack) {
+        s_taskStack = (StackType_t*)heap_caps_malloc(kTaskStackBytes,
+                                                     MALLOC_CAP_RTCRAM);
+    }
+    if (!s_taskTcb) {
+        s_taskTcb = (StaticTask_t*)heap_caps_malloc(sizeof(StaticTask_t),
+                                                    MALLOC_CAP_RTCRAM);
+    }
+    if (!s_taskStack || !s_taskTcb) {
+        C6_LOG("weather: no RTCRAM for task stack");
+        heap_caps_free(s_taskStack);
+        heap_caps_free(s_taskTcb);
+        s_taskStack = nullptr;
+        s_taskTcb = nullptr;
+        return;
+    }
     s_taskStop = false;
+    s_taskFinished = false;
     s_taskStarted = true;
-    xTaskCreate(weatherTask, "aq_wx", 2048, nullptr, 2, nullptr);
+    s_taskHandle = xTaskCreateStatic(weatherTask, "aq_wx", kTaskStackBytes,
+                                     nullptr, 2, s_taskStack, s_taskTcb);
+    if (!s_taskHandle) {
+        s_taskStarted = false;
+        C6_LOG("weather: xTaskCreateStatic failed");
+    }
 }
 
 void weather_toggle() {
@@ -650,9 +693,9 @@ void weather_toggle() {
     lv_obj_set_hidden(s_page, !s_active);
     lvgl_port_unlock();
     if (!s_active) {
-        // Weather page closed: stop the fetch task so its 8 KB stack and
-        // response buffer stop holding DMA — the phone can then re-associate
-        // with the AP. weather_service restarts it on the next open.
+        // Weather page closed: stop the fetch task so its RTCRAM stack and
+        // response buffer are returned to the LPRAM heap. weather_service
+        // restarts it on the next open.
         s_taskStop = true;
     }
     C6_LOG("weather page %s", s_active ? "on" : "off");
@@ -664,14 +707,27 @@ bool weather_is_active() { return s_active; }
 // fetch task never touches LVGL itself (see s_uiDirty). No-op when
 // nothing changed or the page is uncreated.
 // fix28: start the fetch task only when the weather page is actually
-// open (s_active), not as soon as STA connects. The task's 10 KB stack
-// + 4 KB response buffer sit in DMA-capable RAM; fix27 proved the
-// phone associates and weather fetches once DMA reached ~15.5 KB, but
-// DHCP still timed out because the idle task's footprint left too
-// little for the DHCP exchange. Deferring the task until the page
-// opens keeps DMA high during AP config (when the phone needs DHCP);
-// by the time the user opens the weather page, DHCP is long done.
+// open (s_active), not as soon as STA connects. fix27 proved the phone
+// associates and weather fetches once DMA reached ~15.5 KB, but DHCP
+// still timed out because the idle task's footprint left too little
+// for the DHCP exchange. Deferring the task until the page opens keeps
+// DMA high during AP config (when the phone needs DHCP); by the time
+// the user opens the weather page, DHCP is long done. Also reaps a
+// finished task here, so create/delete/free stay single-threaded.
 void weather_service() {
+    // The task suspends itself on exit; only the main loop deletes it and
+    // releases the RTCRAM stack/TCB, so no buffer is reused while in use.
+    if (s_taskFinished) {
+        if (s_taskHandle) vTaskDelete(s_taskHandle);
+        heap_caps_free(s_taskStack);
+        heap_caps_free(s_taskTcb);
+        s_taskHandle = nullptr;
+        s_taskStack = nullptr;
+        s_taskTcb = nullptr;
+        s_taskStarted = false;
+        s_taskStop = false;
+        s_taskFinished = false;
+    }
     if (!s_taskStarted && s_page && s_active && wifi_sta_connected()) {
         weather_start_task();
         C6_LOG("weather task started (heap default=%u largest=%u)",

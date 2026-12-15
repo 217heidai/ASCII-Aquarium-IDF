@@ -9,3 +9,8 @@ sdkconfig
 sdkconfig.old
 # WorkBuddy local project data
 .workbuddy/
+# Python test bytecode
+__pycache__/
+*.pyc
+# WorkBuddy media metadata dropped next to presented files
+*.miora

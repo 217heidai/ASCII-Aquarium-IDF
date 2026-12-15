@@ -5,9 +5,7 @@
 // drawn as speed-coloured circles into the shared canvas. No network,
 // no task, no heap: all state is static. Parameters are the Python
 // ones rescaled from 720 px to 240 px (visual range 50->17, min
-// distance 20->7, speed limit 10->3.3). BOOT cycles aquarium ->
-// weather -> code rain -> creative -> heart -> lorenz -> boids ->
-// aquarium.
+// distance 20->7, speed limit 10->3.3).
 #pragma once
 
 #include <stdint.h>
