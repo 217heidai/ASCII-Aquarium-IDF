@@ -14,6 +14,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 import sys
 import time
 import unittest
@@ -177,13 +178,19 @@ class DeviceTests(unittest.TestCase):
         base = DEV.status()
         DEV.set_page("weather")
         time.sleep(1.5)
-        # WiFi's own buffers and an in-flight fetch can take a few KB of DMA
-        # for a moment; wait for that transient instead of sampling one point.
+        # With an Amap key configured the fetch task really runs, and its
+        # DNS/HTTP allocations legitimately take ~3 KB of DMA while the page
+        # is open (see README). Allow that transient here; the recovery
+        # assertions and the RTCRAM check below still catch a real leak or a
+        # stack/buffer falling back to the DMA heap.
+        _, root = DEV.get("/")
+        fetch_dma = 4500 if re.search(
+            r'name="wxkey"[^>]*value="[^"]+"', root) else 1500
         during = self.wait_for(
-            lambda s: s["dma_free"] >= base["dma_free"] - 1500, 6.0)
+            lambda s: s["dma_free"] >= base["dma_free"] - fetch_dma, 6.0)
         self.assertEqual(during["page"], "weather")
         self.assertGreaterEqual(
-            during["dma_free"], base["dma_free"] - 1500,
+            during["dma_free"], base["dma_free"] - fetch_dma,
             "weather page still ate DMA: base=%d now=%d"
             % (base["dma_free"], during["dma_free"]),
         )

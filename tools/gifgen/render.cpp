@@ -14,6 +14,10 @@
 #define JOIN2(a, b) JOIN(a, b)
 #define P(suffix) JOIN2(PAGE, suffix)
 
+// aquarium.cpp owns the clock on the device (aquarium_update_clock() runs on
+// every main-loop frame), but it isn't linked into the single-page renderer.
+int g_clkHour = 10, g_clkMin = 52, g_clkSec = 0;
+
 int main(int argc, char** argv) {
     if (argc < 3) {
         fprintf(stderr, "usage: render <frames> <output.rgb>\n");
@@ -34,6 +38,7 @@ int main(int argc, char** argv) {
     int made = 0;
     for (int tick = 0; made < want && tick < want * 20; ++tick) {
         now += 50;
+        g_clkSec = (int)((now / 1000) % 60);  // 1 Hz, like aquarium_update_clock()
         if (!P(_step)(now)) continue;
         fwrite(canvas.data(), sizeof(uint16_t), SCREEN_W * SCREEN_H, out);
         made++;

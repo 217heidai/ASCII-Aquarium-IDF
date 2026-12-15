@@ -12,7 +12,9 @@ ffmpeg encodes the raw frames into GIFs. No third-party Python packages.
     python3 tools/gifgen/make_gifs.py
 """
 import concurrent.futures
+import math
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -26,6 +28,7 @@ MAIN = os.path.join(ROOT, "main")
 LVGL = os.path.join(ROOT, "managed_components", "lvgl__lvgl")
 CJSON = os.path.join(ROOT, "managed_components", "espressif__cjson", "cJSON")
 BUILD = os.path.join(ROOT, "build", "gifgen")
+SCREEN_W = SCREEN_H = 240
 
 # gif name -> (source prefix, fps, frames). Code rain steps at 100 ms.
 PAGES = {
@@ -75,6 +78,36 @@ def capture(exe, frames, tmp, name):
     if made != frames:
         raise SystemExit("%s: only %d/%d frames" % (name, made, frames))
     return raw, made
+
+
+def check_clock(raw):
+    """Fail the build if the intro stops converging or the live dial ticks wrong."""
+    fs = SCREEN_W * SCREEN_H * 2
+    with open(raw, "rb") as f:
+        data = f.read()
+
+    def frame(i):
+        return struct.unpack_from("<%dH" % (SCREEN_W * SCREEN_H), data, i * fs)
+
+    def red_angle(i):
+        px, sx, sy, n = frame(i), 0, 0, 0
+        for k, v in enumerate(px):
+            if v == 0xEBEF:  # rgb565(237,125,124), the second hand
+                sx += k % SCREEN_W
+                sy += k // SCREEN_W
+                n += 1
+        assert n, "clock frame %d has no second hand" % i
+        return math.degrees(math.atan2(sy / n - 120, sx / n - 120))
+
+    # Shortest angle between the first and last intro frame: 3 rad leaves
+    # ~169 deg, while AIO's 6 rad is nearly a full turn and only ~43 deg.
+    gap = abs((red_angle(31) - red_angle(2) + 180) % 360 - 180)
+    assert gap > 100, "clock intro only sweeps %.1f deg (spin back to 6?)" % gap
+    assert sum(1 for x, y in zip(frame(32), frame(33)) if x != y) < 50, \
+        "clock dial still animating after the 32-frame intro"
+    tick = abs((red_angle(59) - red_angle(40) + 180) % 360 - 180)
+    assert 3 < tick < 15, "static clock second hand tick is %.1f deg, want ~6" % tick
+    print("clock self-check: intro %.1f deg, dial static, tick %.1f deg" % (gap, tick))
 
 
 def build_host_lvgl(tmp):
@@ -166,6 +199,8 @@ def main():
                 "-o", exe,
             ])
             raw, made = capture(exe, frames, tmp, name)
+            if name == "clock":
+                check_clock(raw)
             encode(raw, name, fps, made)
     print("->", OUT)
 

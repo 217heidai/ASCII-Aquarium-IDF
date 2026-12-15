@@ -73,7 +73,7 @@ The BOOT button and the portal's device-pages buttons share these 12 pages;
 | `aquarium` | Default page: 12 fish species, bubbles, seaweed, octopus / seahorse / snail / jellyfish / Cthulhu, 4 background styles | ASCII-Aquarium | <img src="docs/animations/aquarium.gif" width="120" alt="aquarium"> |
 | `weather` | Amap live weather for today (LVGL page, not an animation) | HoloCubic_AIO | <img src="docs/animations/weather.gif" width="120" alt="weather"> |
 | `coderain` | Matrix-style digital rain, 20 columns of falling ASCII | Eric Nam (public domain) / HoloCubic_AIO | <img src="docs/animations/coderain.gif" width="120" alt="code rain"> |
-| `clock` | Flip-clock intro animation, loops as a standalone page | HoloCubic_AIO `idea_anim` | <img src="docs/animations/clock.gif" width="120" alt="clock"> |
+| `clock` | 32-frame clock-face intro, then a live dial with hour / minute / second hands | HoloCubic_AIO `idea_anim` | <img src="docs/animations/clock.gif" width="120" alt="clock"> |
 | `starfield` | 100 stars flying out from the centre | HoloCubic_AIO `idea_anim` | <img src="docs/animations/starfield.gif" width="120" alt="starfield"> |
 | `molecules` | 10 bouncing dots with bonds between pairs closer than 80 px | HoloCubic_AIO `idea_anim` | <img src="docs/animations/molecules.gif" width="120" alt="molecules"> |
 | `cube` | Rotating 3D wireframe cube | HoloCubic_AIO `idea_anim` | <img src="docs/animations/cube.gif" width="120" alt="cube"> |
