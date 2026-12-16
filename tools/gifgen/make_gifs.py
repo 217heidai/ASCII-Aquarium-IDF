@@ -110,6 +110,40 @@ def check_clock(raw):
     print("clock self-check: intro %.1f deg, dial static, tick %.1f deg" % (gap, tick))
 
 
+def check_christmas(raw):
+    """Guard the shallow drift (half thickness) and the exposed trunk layout."""
+    fs = SCREEN_W * SCREEN_H * 2
+    with open(raw, "rb") as f:
+        px = struct.unpack_from("<%dH" % (SCREEN_W * SCREEN_H), f.read(fs))
+
+    def unpack(v):
+        # 5/6/5 -> 0..255, otherwise the 6-bit green looks larger than red.
+        return ((v >> 11) & 31) * 8, ((v >> 5) & 63) * 4, (v & 31) * 8
+
+    def is_bark(v):
+        r, g, b = unpack(v)
+        return r >= 100 and r > g + 30 and g > b + 20
+
+    def is_snow(v):
+        r, g, b = unpack(v)
+        return r >= 180 and g >= 180 and b >= 170 and abs(r - g) < 40
+
+    cx = SCREEN_W // 2
+    # Trunk: 11 px wide and the same width top to bottom, spanning the gap
+    # between the lowest skirt (196) and the snow line (217). Allow one or two
+    # flakes to sit on it in this frame.
+    for y in (200, 205, 212, 215):
+        bark = sum(is_bark(px[y * SCREEN_W + x]) for x in range(cx - 5, cx + 6))
+        assert bark >= 9, "christmas trunk missing/narrowed at y=%d (%d/11 bark)" % (y, bark)
+        assert not is_bark(px[y * SCREEN_W + cx - 6]), "christmas trunk flared at y=%d" % y
+        assert not is_bark(px[y * SCREEN_W + cx + 6]), "christmas trunk flared at y=%d" % y
+    # Snow line sits at 217: bright crest below it, bark above it.
+    assert not is_snow(px[216 * SCREEN_W + cx]), "christmas snow line moved up"
+    crest = sum(is_snow(px[y * SCREEN_W + cx]) for y in (218, 219, 220, 221, 222))
+    assert crest >= 4, "christmas shallow snow drift missing (%d/5 bright)" % crest
+    print("christmas self-check: shallow drift at 217, 11 px constant trunk")
+
+
 def build_host_lvgl(tmp):
     """Compile the LVGL sources once; cache the static archive in build/."""
     os.makedirs(BUILD, exist_ok=True)
@@ -201,6 +235,8 @@ def main():
             raw, made = capture(exe, frames, tmp, name)
             if name == "clock":
                 check_clock(raw)
+            elif name == "christmas":
+                check_christmas(raw)
             encode(raw, name, fps, made)
     print("->", OUT)
 

@@ -44,6 +44,8 @@ static const uint16_t kGold = rgb565(255, 158, 56);
 static const uint16_t kWarmWhite = rgb565(255, 232, 178);
 static const uint16_t kRedBall = rgb565(206, 56, 40);
 static const uint16_t kGoldBall = rgb565(236, 176, 54);
+static const uint16_t kBarkDark = rgb565(58, 38, 28);
+static const uint16_t kBarkLight = rgb565(126, 82, 52);
 
 struct Lamp { int16_t x, y; uint8_t kind, phase; };
 struct Flake { float x, y, vy; uint8_t depth, phase; };
@@ -139,28 +141,33 @@ static float tree_half(int y) {
 }
 
 // Upper edge of the snow drift: a soft mound under the tree, lower at the
-// sides. Generated offline (not at runtime) for kW=240, kCX=120 from
-//   (int)(194 + 16 * (1 - expf(-((x-120)/90)^2 * 1.6)))
-// i.e. the same expression the old runtime cache used. Kept in flash rodata:
-// a 960 B int cache in .bss would sit in the DMA-capable heap on every page,
-// which this board cannot spare (AP auth/DHCP need that headroom).
+// sides. Generated offline (not at runtime) for kW=240, kCX=120 by halving
+// the old drift: each column is (old_top + 240) / 2, i.e. thickness 46 -> 23
+// px at the centre and 31 -> 16 px at the sides. The shape roughly follows
+// 217 + 8 * (1 - exp(-((x-120)/90)^2 * 1.6)) but the table is authoritative:
+// the analytic form is off by 1 px in two columns, so do not regenerate from
+// it. The exposed band between the lowest skirt and the snow shows the trunk.
+// Kept in flash rodata: a 960 B int cache in .bss would sit in the DMA-capable
+// heap on every page, which this board cannot spare (AP auth/DHCP need that
+// headroom).
 static const uint8_t kGroundTop[kW] = {
-    209, 209, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 207, 207,
-    207, 207, 207, 207, 207, 207, 207, 207, 206, 206, 206, 206, 206, 206, 206, 206, 206, 205, 205, 205,
-    205, 205, 205, 205, 204, 204, 204, 204, 204, 204, 203, 203, 203, 203, 203, 203, 202, 202, 202, 202,
-    202, 201, 201, 201, 201, 201, 201, 200, 200, 200, 200, 200, 199, 199, 199, 199, 199, 198, 198, 198,
-    198, 198, 197, 197, 197, 197, 197, 197, 196, 196, 196, 196, 196, 196, 196, 195, 195, 195, 195, 195,
-    195, 195, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194,
-    194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 194, 195,
-    195, 195, 195, 195, 195, 195, 196, 196, 196, 196, 196, 196, 196, 197, 197, 197, 197, 197, 197, 198,
-    198, 198, 198, 198, 199, 199, 199, 199, 199, 200, 200, 200, 200, 200, 201, 201, 201, 201, 201, 201,
-    202, 202, 202, 202, 202, 203, 203, 203, 203, 203, 203, 204, 204, 204, 204, 204, 204, 205, 205, 205,
-    205, 205, 205, 205, 206, 206, 206, 206, 206, 206, 206, 206, 206, 207, 207, 207, 207, 207, 207, 207,
-    207, 207, 207, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 208, 209
+    224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 223, 223,
+    223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 222, 222, 222,
+    222, 222, 222, 222, 222, 222, 222, 222, 222, 222, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221,
+    221, 220, 220, 220, 220, 220, 220, 220, 220, 220, 220, 220, 219, 219, 219, 219, 219, 219, 219, 219,
+    219, 219, 218, 218, 218, 218, 218, 218, 218, 218, 218, 218, 218, 218, 218, 217, 217, 217, 217, 217,
+    217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217,
+    217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217,
+    217, 217, 217, 217, 217, 217, 218, 218, 218, 218, 218, 218, 218, 218, 218, 218, 218, 218, 218, 219,
+    219, 219, 219, 219, 219, 219, 219, 219, 219, 220, 220, 220, 220, 220, 220, 220, 220, 220, 220, 220,
+    221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 222, 222, 222, 222, 222, 222, 222, 222, 222,
+    222, 222, 222, 222, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223, 223,
+    223, 223, 223, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 224
 };
 // The table is offline-generated for exactly 240 columns; a different panel
 // width must not silently zero-fill (or fail to compile) here.
 static_assert(kW == 240, "kGroundTop was generated for a 240 px wide panel");
+static_assert(kCX == 120, "kGroundTop was generated for a centre at x=120");
 static inline int ground_top(int x) {
     if (x < 0) x = 0;
     if (x >= kW) x = kW - 1;
@@ -196,14 +203,41 @@ static void draw_ground(uint16_t* buf) {
             buf[y * kW + x] = c;
         }
     }
-    // Soft contact shadow where the trunk meets the snow.
+    // Soft contact shadow where the trunk meets the snow. Depth scales with
+    // the drift thickness so a shallow drift does not wear a wide grey band.
     int sy = ground_top(kCX);
-    for (int y = sy; y < sy + 7 && y <= kViewB; ++y) {
+    int sh = (kViewB - sy + 1) / 6;
+    if (sh < 1) sh = 1;
+    for (int y = sy; y < sy + sh && y <= kViewB; ++y) {
         for (int dx = -38; dx <= 38; ++dx) {
-            int q = (40 - abs(dx) / 2) * (7 - (y - sy)) / 7;
+            int q = (40 - abs(dx) / 2) * (sh - (y - sy)) / sh;
             if (q <= 0) continue;
             int x = kCX + dx;
             buf[y * kW + x] = lerp565(buf[y * kW + x], rgb565(86, 100, 122), q);
+        }
+    }
+}
+
+// The shallow drift leaves a band between the lowest skirt and the snow line:
+// a short, constant-width bark trunk now bridges them. Drawn before the ground
+// (snow buries its foot) and before the tree (the lowest skirt hides its top),
+// so only the exposed section is visible. Its height is not a fixed number:
+// it spans exactly the gap between the lowest skirt and the snow line, so
+// moving kBaseY or kGroundTop silently lengthens/shortens it. Integer shading
+// + hash grain, no soft float.
+static void draw_trunk(uint16_t* buf) {
+    const int y0 = kBaseY - 4;              // tucked under the last skirt
+    const int y1 = ground_top(kCX) + 2;      // buried in the drift
+    const int half = 5;                      // same width top to bottom
+    for (int y = y0; y <= y1 && y <= kViewB; ++y) {
+        for (int dx = -half; dx <= half; ++dx) {
+            int x = kCX + dx;
+            int q = 256 - abs(dx) * 180 / (half + 1);  // cylindrical shading
+            uint16_t c = lerp565(kBarkDark, kBarkLight, q);
+            uint8_t n = hash8(x, y);
+            if ((n & 7) == 0) c = lerp565(c, kBarkLight, 60);
+            else if ((n & 7) == 4) c = lerp565(c, kBarkDark, 60);
+            buf[y * kW + x] = c;
         }
     }
 }
@@ -461,13 +495,16 @@ bool christmas_step(uint32_t now_ms) {
     uint16_t* buf = s_canvas->data();
     draw_background(buf);
     draw_flakes(buf, 0, 1);
+    draw_trunk(buf);
     draw_ground(buf);
     draw_tree(buf);
     draw_star(buf, s_frame);
     update_flakes(dt);
     draw_lamps(buf, s_frame);
-    // Light bouncing off the snow at the foot of the tree.
-    addGlow(buf, kCX, 201, 36, kGold, 48);
+    // Light bouncing off the snow at the foot of the tree (and up the trunk).
+    // Centre it above the snow line with a radius that fits inside the panel:
+    // a glow centred on ground_top() lost its lower half to the clip.
+    addGlow(buf, kCX, ground_top(kCX) - 8, 30, kGold, 48);
     draw_flakes(buf, 2, 2);
     s_frame++;
     return true;

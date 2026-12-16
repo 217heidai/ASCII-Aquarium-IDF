@@ -88,7 +88,7 @@ The BOOT button and the portal's device-pages buttons share these 12 pages;
 | `lorenz` | Lorenz attractor, 1000-point fixed-point trail | xanderchinxyz/OpenGhost (MIT) | <img src="docs/animations/lorenz.gif" width="120" alt="lorenz"> |
 | `boids` | Boids flocking with a static spatial grid | xanderchinxyz/OpenGhost (MIT) | <img src="docs/animations/boids.gif" width="120" alt="boids"> |
 | `fireworks` | Rockets, willow trails, warm-colour bursts and secondary breaks | Adafruit / Ladyada (MIT) | <img src="docs/animations/fireworks.gif" width="120" alt="fireworks"> |
-| `christmas` | Snow-frosted tree with glowing warm lamps, ornaments, a gold star, a snow drift and three-depth falling snow | Bodmer's Xmas TFT sketch (reworked) | <img src="docs/animations/christmas.gif" width="120" alt="christmas"> |
+| `christmas` | Snow-frosted tree with glowing warm lamps, ornaments, a gold star, a shallow snow drift, a short exposed trunk and three-depth falling snow | Bodmer's Xmas TFT sketch (reworked) | <img src="docs/animations/christmas.gif" width="120" alt="christmas"> |
 
 Previews are real frames, not mock-ups: `python3 tools/gifgen/make_gifs.py`
 compiles the project's own page sources on the host, captures the canvas as

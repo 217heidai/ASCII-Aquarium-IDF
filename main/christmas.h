@@ -1,5 +1,6 @@
 // Christmas tree page: a shaded, snow-frosted tree with glossy ornaments,
-// glowing warm lamps, a gold star, a snow drift and falling snow. The
+// glowing warm lamps, a gold star, a shallow snow drift, a short exposed
+// trunk and falling snow. The
 // beam-splitter glass is hardware, so no frame is drawn; the scene fills the
 // canvas. Redrawn every frame.
 #pragma once
