@@ -3,12 +3,12 @@
 // reimplemented against the project's Sprite API. 100 stars fly out from
 // the centre; the screen is cleared to black every step.
 #include "starfield.h"
+#include "page_step.h"
 #include "gfx.h"
 #include "display.h"  // SCREEN_W / SCREEN_H
 #include "c6_log.h"
 #include <stdlib.h>
 
-static const uint32_t kStepMs = 50;  // ~20 fps
 static const int kStarCount = 100;
 
 static Sprite* s_canvas = nullptr;
@@ -16,7 +16,7 @@ static bool s_active = false;
 static bool s_needsReset = false;
 static uint32_t s_lastStepMs = 0;
 
-struct Star { int sx, sy, x, y; float size; int xf, yf; };
+struct Star { int sx, sy, x, y; float size; float xf, yf; };
 static Star s_stars[kStarCount];
 
 static void star_reset(Star& st) {
@@ -27,10 +27,10 @@ static void star_reset(Star& st) {
     st.xf = SCREEN_W; st.yf = SCREEN_H;
 }
 
-static void star_step(Star& st) {
-    st.xf -= 6;
-    st.yf -= 6;
-    st.size += st.size / 20.0f;
+static void star_step(Star& st, float k) {
+    st.xf -= 6.0f * k;
+    st.yf -= 6.0f * k;
+    st.size += st.size / 20.0f * k;
     if (st.xf < 1 || st.yf < 1) { star_reset(st); return; }
     if (st.sx > SCREEN_W / 2 && st.sy > SCREEN_H / 2) {
         st.x = SCREEN_W / 2 + SCREEN_W * (st.sx - SCREEN_W / 2) / st.xf;
@@ -67,10 +67,11 @@ bool starfield_step(uint32_t now_ms) {
         s_lastStepMs = 0;
         s_needsReset = false;
     }
-    if (s_lastStepMs != 0 && now_ms - s_lastStepMs < kStepMs) return false;
-    s_lastStepMs = now_ms;
+    uint32_t dt_ms = 0;
+    if (!page_step_gate(s_lastStepMs, now_ms, kPageStepMs, dt_ms)) return false;
+    float k = page_dt_scale(dt_ms);
     Sprite& s = *s_canvas;
     s.fillSprite(TFT_BLACK);
-    for (int i = 0; i < kStarCount; i++) star_step(s_stars[i]);
+    for (int i = 0; i < kStarCount; i++) star_step(s_stars[i], k);
     return true;
 }

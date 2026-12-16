@@ -4,6 +4,7 @@
 // white, trail fading from bright to dark green. Reimplemented here
 // against the project's Sprite API.
 #include "coderain.h"
+#include "page_step.h"
 #include "gfx.h"
 #include "display.h"  // SCREEN_W / SCREEN_H
 #include "c6_log.h"
@@ -90,8 +91,7 @@ bool coderain_step(uint32_t now_ms) {
         rain_reset();
         s_needsReset = false;
     }
-    if (s_lastStepMs != 0 && now_ms - s_lastStepMs < kStepMs) return false;
-    s_lastStepMs = now_ms;
+    if (!page_step_gate(s_lastStepMs, now_ms, kStepMs)) return false;
     Sprite& s = *s_canvas;
     s.setTextFont(1);
     s.setTextSize(2);

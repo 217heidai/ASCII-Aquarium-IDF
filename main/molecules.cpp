@@ -4,13 +4,13 @@
 // bounce, lines link pairs closer than 80 px. The per-frame clear makes
 // AIO's Bond registry unnecessary, so pairs are drawn directly.
 #include "molecules.h"
+#include "page_step.h"
 #include "gfx.h"
 #include "display.h"  // SCREEN_W / SCREEN_H
 #include "c6_log.h"
 #include <stdlib.h>
 #include <math.h>
 
-static const uint32_t kStepMs = 50;  // ~20 fps
 static const int kMolCount = 10;
 static const int kMolRadius = 8;
 static const int kBondMaxDist = 80;
@@ -31,11 +31,11 @@ static void mol_reset(Molecule& m) {
     m.color = randRgb565();
 }
 
-static void mol_step(Molecule& m) {
+static void mol_step(Molecule& m, float k) {
     if (m.x <= 0 || m.x >= SCREEN_W) { m.vx = -m.vx; m.color = randRgb565(); }
     if (m.y < 0 || m.y >= SCREEN_H) { m.vy = -m.vy; m.color = randRgb565(); }
-    m.x += m.vx;
-    m.y += m.vy;
+    m.x += m.vx * k;
+    m.y += m.vy * k;
     s_canvas->fillCircle((int)m.x, (int)m.y, kMolRadius, m.color);
 }
 
@@ -71,11 +71,12 @@ bool molecules_step(uint32_t now_ms) {
         s_lastStepMs = 0;
         s_needsReset = false;
     }
-    if (s_lastStepMs != 0 && now_ms - s_lastStepMs < kStepMs) return false;
-    s_lastStepMs = now_ms;
+    uint32_t dt_ms = 0;
+    if (!page_step_gate(s_lastStepMs, now_ms, kPageStepMs, dt_ms)) return false;
+    float k = page_dt_scale(dt_ms);
     Sprite& s = *s_canvas;
     s.fillSprite(TFT_BLACK);
-    for (int i = 0; i < kMolCount; i++) mol_step(s_mols[i]);
+    for (int i = 0; i < kMolCount; i++) mol_step(s_mols[i], k);
     bonds_draw();
     return true;
 }

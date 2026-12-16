@@ -6,13 +6,13 @@
 // dy toward the neighbours' mean velocity; the Python only applied it
 // to dx (avg_dy was computed but never used).
 #include "boids.h"
+#include "page_step.h"
 #include "gfx.h"
 #include "display.h"  // SCREEN_W / SCREEN_H
 #include "c6_log.h"
 #include <stdlib.h>
 #include <math.h>
 
-static const uint32_t kStepMs = 50;  // ~20 fps
 static const int kNumBoids = 70;
 // Rescaled from the Python 720 px values (factor 1/3).
 static const int kMargin = 50;
@@ -88,8 +88,9 @@ bool boids_step(uint32_t now_ms) {
         s_lastStepMs = 0;
         s_needsReset = false;
     }
-    if (s_lastStepMs != 0 && now_ms - s_lastStepMs < kStepMs) return false;
-    s_lastStepMs = now_ms;
+    uint32_t dt_ms = 0;
+    if (!page_step_gate(s_lastStepMs, now_ms, kPageStepMs, dt_ms)) return false;
+    float k = page_dt_scale(dt_ms);
 
     // Build the grid: head of each cell's boid list (-1 = empty).
     for (int i = 0; i < kGridW * kGridH; i++) s_gridHead[i] = -1;
@@ -138,15 +139,15 @@ bool boids_step(uint32_t now_ms) {
                 }
             }
         }
-        b.dx += avoidX * kAvoidanceFactor;
-        b.dy += avoidY * kAvoidanceFactor;
+        b.dx += avoidX * kAvoidanceFactor * k;
+        b.dy += avoidY * kAvoidanceFactor * k;
         if (cohesionN > 0) {
-            b.dx += (centerX / cohesionN - b.x) * kCenterFactor;
-            b.dy += (centerY / cohesionN - b.y) * kCenterFactor;
+            b.dx += (centerX / cohesionN - b.x) * kCenterFactor * k;
+            b.dy += (centerY / cohesionN - b.y) * kCenterFactor * k;
         }
         if (alignN > 0) {
-            b.dx += (avgDx / alignN - b.dx) * kVelocityFactor;
-            b.dy += (avgDy / alignN - b.dy) * kVelocityFactor;
+            b.dx += (avgDx / alignN - b.dx) * kVelocityFactor * k;
+            b.dy += (avgDy / alignN - b.dy) * kVelocityFactor * k;
         }
         // Limit speed, keep in bounds, move (Python order).
         float speed = sqrtf(b.dx * b.dx + b.dy * b.dy);
@@ -154,12 +155,12 @@ bool boids_step(uint32_t now_ms) {
             b.dx = b.dx / speed * kSpeedLimit;
             b.dy = b.dy / speed * kSpeedLimit;
         }
-        if (b.x < kMargin) b.dx += kBoundFactor;
-        else if (b.x > SCREEN_W - kMargin) b.dx -= kBoundFactor;
-        if (b.y < kMargin) b.dy += kBoundFactor;
-        else if (b.y > SCREEN_H - kMargin) b.dy -= kBoundFactor;
-        b.x += b.dx;
-        b.y += b.dy;
+        if (b.x < kMargin) b.dx += kBoundFactor * k;
+        else if (b.x > SCREEN_W - kMargin) b.dx -= kBoundFactor * k;
+        if (b.y < kMargin) b.dy += kBoundFactor * k;
+        else if (b.y > SCREEN_H - kMargin) b.dy -= kBoundFactor * k;
+        b.x += b.dx * k;
+        b.y += b.dy * k;
         speed = sqrtf(b.dx * b.dx + b.dy * b.dy);
         s.fillCircle((int)b.x, (int)b.y, kCircleR, speed_color(speed));
     }

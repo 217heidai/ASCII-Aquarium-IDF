@@ -6,12 +6,12 @@
 // centroid sum, and computes cos/sin once per frame (same pattern as
 // the cube page in cube.cpp).
 #include "lorenz.h"
+#include "page_step.h"
 #include "gfx.h"
 #include "display.h"  // SCREEN_W / SCREEN_H
 #include "c6_log.h"
 #include <math.h>
 
-static const uint32_t kStepMs = 50;  // ~20 fps
 // Trail budget: 1000 points x 3 x int16 = 6000 B static (not heap).
 static const int kTrailMax = 1000;
 // Integrate 5 points per step so the trail grows visibly and fills
@@ -85,18 +85,21 @@ bool lorenz_step(uint32_t now_ms) {
         s_lastStepMs = 0;
         s_needsReset = false;
     }
-    if (s_lastStepMs != 0 && now_ms - s_lastStepMs < kStepMs) return false;
-    s_lastStepMs = now_ms;
+    uint32_t dt_ms = 0;
+    if (!page_step_gate(s_lastStepMs, now_ms, kPageStepMs, dt_ms)) return false;
+    float k = page_dt_scale(dt_ms);
 
     // Integrate the Lorenz system (original equations, dt=0.01).
-    for (int i = 0; i < kIntegratePerStep; i++) {
+    int integrate = (int)(kIntegratePerStep * k + 0.5f);
+    if (integrate < 1) integrate = 1;
+    for (int i = 0; i < integrate; i++) {
         float dx = kA * (s_y - s_x) * kDt;
         float dy = (s_x * (kB - s_z) - s_y) * kDt;
         float dz = (s_x * s_y - kC * s_z) * kDt;
         s_x += dx; s_y += dy; s_z += dz;
         trail_push(s_x, s_y, s_z);
     }
-    s_angle += 0.01f;
+    s_angle += 0.01f * k;
 
     // Rotate once per frame (same pattern as the cube page).
     float cy = cosf(s_angle), sy = sinf(s_angle);

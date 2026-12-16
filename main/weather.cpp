@@ -122,6 +122,27 @@ static StaticTask_t* s_taskTcb = nullptr;
 static TaskHandle_t s_taskHandle = nullptr;
 static volatile bool s_taskFinished = false;
 
+// Fetch deadline, kept across task restarts. weather_toggle() tears the
+// fetch task down on every page close and weather_service() recreates it
+// on the next open; without a surviving deadline each switch looks like a
+// fresh start and immediately runs two httpGet() calls (IP adcode lookup
+// + live weather), whose DNS/TCP/esp_http_client allocations churn the
+// DMA heap. 0 means "fetch immediately on the very first start".
+static uint32_t s_nextFetchMs = 0;
+// STA reconnect detection belongs in the main loop, not in the task:
+// a task restart used to look like a reconnect and cleared the IP cache.
+static bool s_wifiWasConnected = false;
+// The fetch task is the sole owner of s_ipAdcode / s_ipCity /
+// s_ipAdcodeReady. The main loop only bumps a generation counter on a real
+// STA (re)connect; the task compares its own copy before each fetch and
+// clears the cache itself. That keeps every cache read/write in one task
+// (no torn adcode, no lost clear) while still surviving task restarts:
+// s_taskGeneration is file-static, so a new task does not misread its
+// start as a reconnect. Both counters are monotonically increasing and
+// each has exactly one writer.
+static volatile uint32_t s_staGeneration = 0;   // written by the main loop
+static uint32_t s_taskGeneration = 0;           // written by the fetch task
+
 const char kWeekDayCh[7][4] = {"日", "一", "二", "三", "四", "五", "六"};
 const char kAirQualityCh[6][10] = {"优", "良", "轻度", "中度", "重度", "严重"};
 
@@ -403,17 +424,8 @@ void weatherTask(void* arg) {
     // allocation leaves the 4 KB free until a fetch actually runs,
     // and the fetch is gated while a station is on the AP.)
     char* respBuf = nullptr;
-    bool wasConnected = false;
     while (!s_taskStop) {
         bool connected = wifi_sta_connected();
-        if (connected && !wasConnected) {
-            // (Re)connected: clear the IP adcode cache so the first
-            // weather fetch of this connection re-detects it.
-            s_ipAdcode[0] = '\0';
-            s_ipCity[0] = '\0';
-            s_ipAdcodeReady = false;
-        }
-        wasConnected = connected;
         if (!connected) {
             // No LVGL here: just record the status; the main loop
             // applies it. (The old 5 s lock cycle starved AP DHCP.)
@@ -424,6 +436,17 @@ void weatherTask(void* arg) {
         if (g_settings.weatherApiKey[0] == '\0') {
             setDirty();
             sleepStopAware(kNotReadyMs);
+            continue;
+        }
+        // Honour the deadline set by the previous task run. A page switch
+        // restarts this task but must not restart the DNS/TCP/HTTP burst:
+        // each burst allocates lwIP PCBs and esp_http_client buffers in
+        // DMA-capable RAM and fragments it down to <1.7 KB (AP auth then
+        // fails with "wifi:mem fail"). Waiting here also keeps respBuf
+        // unallocated, so no RTCRAM is pinned during the idle interval.
+        uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+        if (s_nextFetchMs != 0 && (int32_t)(s_nextFetchMs - now) > 0) {
+            sleepStopAware(s_nextFetchMs - now);
             continue;
         }
         if (!respBuf) {
@@ -451,6 +474,17 @@ void weatherTask(void* arg) {
             if (esp_wifi_ap_get_sta_list(&stas) != ESP_OK || stas.num == 0) break;
             sleepStopAware(5000);
         }
+        // Consume a STA (re)connect here, in the only task that owns the
+        // IP cache, so the clear cannot interleave with fetchWeather()'s
+        // reads or fetchAdcodeFromIp()'s snprintf. s_taskGeneration is
+        // file-static: a restarted task sees the last generation and does
+        // not mistake its own start for a reconnect.
+        if (s_taskGeneration != s_staGeneration) {
+            s_taskGeneration = s_staGeneration;
+            s_ipAdcode[0] = '\0';
+            s_ipCity[0] = '\0';
+            s_ipAdcodeReady = false;
+        }
         // Log the heap right before the fetch: the DNS failure
         // (getaddrinfo 202, preceded by wifi:mem fail) is a WiFi/DMA
         // memory problem, not default heap, so both heaps are shown.
@@ -462,16 +496,16 @@ void weatherTask(void* arg) {
         if (fetchWeather(respBuf, kRespBufSize)) {
             s_data.valid = true;
             setDirty();
+            s_nextFetchMs = (uint32_t)(esp_timer_get_time() / 1000) + kRefreshMs;
             C6_LOG("weather updated %s %s°C (stack free %u)",
                    s_data.city, s_data.temp,
                    uxTaskGetStackHighWaterMark(nullptr));
-            sleepStopAware(kRefreshMs);
         } else {
             // Keep the last good data (if any) on screen.
             setDirty();
+            s_nextFetchMs = (uint32_t)(esp_timer_get_time() / 1000) + kRetryMs;
             C6_LOG("weather fetch failed (stack free %u)",
                    uxTaskGetStackHighWaterMark(nullptr));
-            sleepStopAware(kRetryMs);
         }
     }
     // Page closed: free the response buffer, then suspend instead of
@@ -715,6 +749,21 @@ bool weather_is_active() { return s_active; }
 // the user opens the weather page, DHCP is long done. Also reaps a
 // finished task here, so create/delete/free stay single-threaded.
 void weather_service() {
+    // Detect a real STA (re)connect here, in the main loop, so it survives
+    // fetch task restarts. It used to live inside the task, where a new
+    // task looked like a reconnect and cleared the IP city cache -> an
+    // extra IP-location HTTP request on every weather page open.
+    bool connected = wifi_sta_connected();
+    if (connected && !s_wifiWasConnected) {
+        // Only signal the fetch task; never touch the IP cache here. The
+        // deadline is deliberately not reset: re-detecting the city waits
+        // until the current refresh/retry deadline, which keeps a burst of
+        // page switches from turning into a burst of DNS/HTTP fetches.
+        // Explicit assignment: ++ on a volatile is deprecated in C++26
+        // (and -Werror=volatile is on for this project).
+        s_staGeneration = s_staGeneration + 1;
+    }
+    s_wifiWasConnected = connected;
     // The task suspends itself on exit; only the main loop deletes it and
     // releases the RTCRAM stack/TCB, so no buffer is reused while in use.
     if (s_taskFinished) {

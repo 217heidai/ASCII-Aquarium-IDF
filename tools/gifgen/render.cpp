@@ -32,8 +32,10 @@ int main(int argc, char** argv) {
     P(_init)(&canvas);
     P(_set_active)(true);
 
-    // Each page gates its own step on kStepMs (50 ms, or 100 ms for code
-    // rain); drive now_ms in 50 ms ticks and keep only frames that stepped.
+    // Pages gate on kPageStepMs (25 ms; code rain keeps 100 ms). Drive
+    // now_ms in 50 ms design ticks and keep only frames that stepped: dt
+    // is then always 50 ms, so page_dt_scale() == 1 and the GIF matches
+    // the board's speed exactly.
     uint32_t now = 0;
     int made = 0;
     for (int tick = 0; made < want && tick < want * 20; ++tick) {

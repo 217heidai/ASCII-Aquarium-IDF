@@ -5,6 +5,7 @@
 // trail (willow), multi-colour bursts, twinkle and secondary break bursts;
 // the per-frame fillSprite black clear replaces the demo's erase step.
 #include "fireworks.h"
+#include "page_step.h"
 #include "gfx.h"
 #include "display.h"  // SCREEN_W / SCREEN_H
 #include "c6_log.h"
@@ -12,7 +13,6 @@
 #include <stdlib.h>
 #include <math.h>
 
-static const uint32_t kStepMs = 50;  // ~20 fps
 static const int kMaxParticles = 320;
 static const int kMaxRockets = 3;
 static const int kExplodeParticles = 64;      // per primary burst
@@ -158,7 +158,7 @@ static void draw_rocket(Sprite& s, const Rocket& r) {
     }
 }
 
-static void step_particles() {
+static void step_particles(float dtScale) {
     Sprite& s = *s_canvas;
     for (int i = 0; i < kMaxParticles; i++) {
         Particle& p = s_particles[i];
@@ -171,10 +171,10 @@ static void step_particles() {
             continue;
         }
 
-        p.vy += kGravity;
-        p.x += p.vx;
-        p.y += p.vy;
-        p.life -= kFade;
+        p.vy += kGravity * dtScale;
+        p.x += p.vx * dtScale;
+        p.y += p.vy * dtScale;
+        p.life -= kFade * dtScale;
         if (p.life <= 0.0f) continue;
         if (p.x < 0.0f || p.x >= SCREEN_W || p.y < 0.0f || p.y >= SCREEN_H) {
             p.life = 0.0f;
@@ -191,7 +191,7 @@ static void step_particles() {
 
         // Tapered tail: three steps getting thinner and dimmer, running
         // from the head back along the velocity vector.
-        float seg = kTrailLen / 3.0f;
+        float seg = kTrailLen / 3.0f * dtScale;
         s.fillCircle((int)(p.x - p.vx * seg), (int)(p.y - p.vy * seg), 1,
                      scaleRgb565(p.color, br * 0.95f));
         s.fillCircle((int)(p.x - p.vx * seg * 2.0f), (int)(p.y - p.vy * seg * 2.0f), 1,
@@ -231,8 +231,9 @@ bool fireworks_step(uint32_t now_ms) {
         s_lastStepMs = 0;
         s_needsReset = false;
     }
-    if (s_lastStepMs != 0 && now_ms - s_lastStepMs < kStepMs) return false;
-    s_lastStepMs = now_ms;
+    uint32_t dt_ms = 0;
+    if (!page_step_gate(s_lastStepMs, now_ms, kPageStepMs, dt_ms)) return false;
+    float k = page_dt_scale(dt_ms);
 
     // Unsigned difference, so the 49.7-day ms wrap does not stall launches.
     if (s_nextLaunchMs == 0 || (int32_t)(now_ms - s_nextLaunchMs) >= 0) {
@@ -245,7 +246,7 @@ bool fireworks_step(uint32_t now_ms) {
     for (int i = 0; i < kMaxRockets; i++) {
         Rocket& r = s_rockets[i];
         if (!r.active) continue;
-        r.y += r.vy;
+        r.y += r.vy * k;
         if (r.y <= r.targetY) {
             explode(r.x, r.y);
             r.active = false;
@@ -253,6 +254,6 @@ bool fireworks_step(uint32_t now_ms) {
             draw_rocket(s, r);
         }
     }
-    step_particles();
+    step_particles(k);
     return true;
 }

@@ -5,13 +5,13 @@
 // AIO's per-frame update is in place (particle i feels already-moved
 // particles j < i), kept as-is.
 #include "heartbeat.h"
+#include "page_step.h"
 #include "gfx.h"
 #include "display.h"  // SCREEN_W / SCREEN_H
 #include "c6_log.h"
 #include <stdlib.h>
 #include <math.h>
 
-static const uint32_t kStepMs = 50;  // ~20 fps
 // AIO used 81 particles; 81^2 pair interactions per frame is too much
 // for soft-float (the C6 has no FPU). 45 particles -> 45^2 pairs.
 static const int kTotal = 45;
@@ -83,8 +83,9 @@ bool heartbeat_step(uint32_t now_ms) {
         s_lastStepMs = 0;
         s_needsReset = false;
     }
-    if (s_lastStepMs != 0 && now_ms - s_lastStepMs < kStepMs) return false;
-    s_lastStepMs = now_ms;
+    uint32_t dt_ms = 0;
+    if (!page_step_gate(s_lastStepMs, now_ms, kPageStepMs, dt_ms)) return false;
+    float k = page_dt_scale(dt_ms);
     Sprite& s = *s_canvas;
     s.fillSprite(TFT_BLACK);
     for (int i = 0; i < kTotal; i++) {
@@ -113,10 +114,12 @@ bool heartbeat_step(uint32_t now_ms) {
                 accY += force * y;
             }
         }
-        s_p[i].vx = s_p[i].vx * kViscosity + accX * s_p[i].mass;
-        s_p[i].vy = s_p[i].vy * kViscosity + accY * s_p[i].mass;
-        s_p[i].x += s_p[i].vx;
-        s_p[i].y += s_p[i].vy;
+        // Linearised viscosity: powf(kViscosity, k) is too expensive on soft-float.
+        float visc = 1.0f - (1.0f - kViscosity) * k;
+        s_p[i].vx = s_p[i].vx * visc + accX * s_p[i].mass * k;
+        s_p[i].vy = s_p[i].vy * visc + accY * s_p[i].mass * k;
+        s_p[i].x += s_p[i].vx * k;
+        s_p[i].y += s_p[i].vy * k;
         s.fillCircle((int)s_p[i].x, (int)s_p[i].y, s_p[i].r, s_p[i].color);
     }
     return true;

@@ -1,5 +1,7 @@
-// Christmas tree page: a shaded green tree with glossy ornaments, twinkling
-// lights, a gold star and falling snow. Drawn every frame into the canvas.
+// Christmas tree page: a shaded, snow-frosted tree with glossy ornaments,
+// glowing warm lamps, a gold star, a snow drift and falling snow. The
+// beam-splitter glass is hardware, so no frame is drawn; the scene fills the
+// canvas. Redrawn every frame.
 #pragma once
 
 #include <stdint.h>

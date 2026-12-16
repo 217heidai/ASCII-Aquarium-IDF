@@ -26,6 +26,7 @@
 #include "weather.h"
 #include "wifi_portal.h"
 #include "c6_log.h"
+#include "page_step.h"  // kPageMaxDtMs, shared dt ceiling
 
 static uint32_t now_ms() {
     return (uint32_t)(esp_timer_get_time() / 1000);
@@ -79,7 +80,11 @@ extern "C" void app_main(void) {
         float dt = (frameStart - lastFrameMs) / 1000.0f;
         lastFrameMs = frameStart;
         if (dt <= 0.0f) dt = 0.001f;
-        if (dt > 0.05f) dt = 0.05f;  // clamp a long stall to 50 ms (frame is 33 ms at 30 fps)
+        // Same ceiling as page_step_gate(): both clamp a long stall to 50 ms,
+        // though the two dt values have different baselines (this one is
+        // per-frame, the gate's is per-step).
+        const float kMaxDt = (float)kPageMaxDtMs / 1000.0f;
+        if (dt > kMaxDt) dt = kMaxDt;
 
         // WiFi / web / time services
         wifi_service(frameStart);
@@ -108,7 +113,7 @@ extern "C" void app_main(void) {
                 if (coderain_step(frameStart)) display_present();
                 lvgl_port_unlock();
             } else if (clock_is_active()) {
-                // Clock face: step at 50 ms, same lock rule.
+                // Clock face: every frame, same lock rule.
                 lvgl_port_lock(0);
                 if (clock_step(frameStart)) display_present();
                 lvgl_port_unlock();
@@ -125,17 +130,17 @@ extern "C" void app_main(void) {
                 if (cube_step(frameStart)) display_present();
                 lvgl_port_unlock();
             } else if (heartbeat_is_active()) {
-                // Dynamic heart: step at 50 ms, same lock rule.
+                // Dynamic heart: every frame, same lock rule.
                 lvgl_port_lock(0);
                 if (heartbeat_step(frameStart)) display_present();
                 lvgl_port_unlock();
             } else if (lorenz_is_active()) {
-                // Lorenz attractor: step at 50 ms, same lock rule.
+                // Lorenz attractor: every frame, same lock rule.
                 lvgl_port_lock(0);
                 if (lorenz_step(frameStart)) display_present();
                 lvgl_port_unlock();
             } else if (boids_is_active()) {
-                // Boids flocking: step at 50 ms, same lock rule.
+                // Boids flocking: every frame, same lock rule.
                 lvgl_port_lock(0);
                 if (boids_step(frameStart)) display_present();
                 lvgl_port_unlock();

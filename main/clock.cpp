@@ -4,13 +4,13 @@
 // animation plays once, growing the hands while rotating them into the live
 // clock position; afterwards the dial stays fixed and only the hands move.
 #include "clock.h"
+#include "page_step.h"
 #include "gfx.h"
 #include "display.h"   // SCREEN_W / SCREEN_H
 #include "aquarium.h"  // g_clkHour / g_clkMin / g_clkSec
 #include "c6_log.h"
 #include <math.h>
 
-static const uint32_t kStepMs = 50;  // ~20 fps
 static const int kClockX = 120, kClockY = 120;
 static const int kClockRadius = 100, kClockAnimRadius = 120;
 static const int kClockFrames = 32;
@@ -21,7 +21,7 @@ static Sprite* s_canvas = nullptr;
 static bool s_active = false;
 static bool s_needsReset = false;
 static uint32_t s_lastStepMs = 0;
-static int s_clockFrame = 0;
+static float s_clockFrame = 0;  // design-tick frames, scaled by dt
 
 static void draw_hand(Sprite& s, float angle, float len, uint16_t color) {
     s.drawLine(kClockX, kClockY,
@@ -66,12 +66,13 @@ bool clock_is_active() { return s_active; }
 bool clock_step(uint32_t now_ms) {
     if (!s_canvas || !s_active) return false;
     if (s_needsReset) {
-        s_clockFrame = 0;
+        s_clockFrame = 0.0f;
         s_lastStepMs = 0;
         s_needsReset = false;
     }
-    if (s_lastStepMs != 0 && now_ms - s_lastStepMs < kStepMs) return false;
-    s_lastStepMs = now_ms;
+    uint32_t dt_ms = 0;
+    if (!page_step_gate(s_lastStepMs, now_ms, kPageStepMs, dt_ms)) return false;
+    float k = page_dt_scale(dt_ms);
 
     Sprite& s = *s_canvas;
     s.fillSprite(TFT_BLACK);
@@ -79,8 +80,8 @@ bool clock_step(uint32_t now_ms) {
     // clock_draw() uses the live hand angles. Redraw every step so the
     // offline GIF renderer still gets one frame per 50 ms tick.
     const float t = s_clockFrame < kClockFrames
-                        ? (float)s_clockFrame / (float)kClockFrames : 1.0f;
+                        ? s_clockFrame / (float)kClockFrames : 1.0f;
     clock_draw(t);
-    if (s_clockFrame < kClockFrames) s_clockFrame++;
+    if (s_clockFrame < kClockFrames) s_clockFrame += k;
     return true;
 }

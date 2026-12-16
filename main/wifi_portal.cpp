@@ -6,6 +6,7 @@
 // serviceInternetTime (port-spec.md §3, §6).
 #include "wifi_portal.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -97,8 +98,12 @@ esp_netif_t* s_staNetif = nullptr;
 esp_netif_t* s_apNetif = nullptr;
 bool s_portalStarted = false;
 
-// STA state (serviceWifi).
-bool s_staConnected = false;
+// STA state (serviceWifi). Volatile: wifi_service() (main loop) and
+// applySave() (httpd task) write it, while weather_service() reads it
+// every frame and wifi_sta_connected() is called from the fetch task.
+// ESP-IDF does not enable LTO here, but the cross-task reads must not be
+// hoisted if that ever changes.
+volatile bool s_staConnected = false;
 bool s_staConnecting = false;
 bool s_ntpStarted = false;
 bool s_timeSynced = false;
@@ -263,20 +268,25 @@ void sendPage(httpd_req_t* req, bool saved) {
     sendChunk(req, "<a href=\"/cycle-bg\"><button type=\"button\">切换背景</button></a>");
     sendChunk(req, "</td></tr></table>");
     // 设备页面表放在保存表单里：旋转/镜像是页面级显示设置，随保存提交；
-    // 切页按钮是 <a> 链接 + type="button"，点它只跳转，不会提交表单。
+    // 切页按钮是 type="button" + onclick="pg()"，异步 fetch 切页，既不跳转
+    // 也不提交保存表单（见下面的英文注释与页尾脚本）。
     sendChunk(req, "<table><tr><th colspan=\"2\">设备页面</th></tr><tr><td>切换显示</td><td>");
-    sendChunk(req, "<a href=\"/page?p=aquarium\"><button type=\"button\">鱼缸</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=weather\"><button type=\"button\">天气</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=coderain\"><button type=\"button\">代码雨</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=clock\"><button type=\"button\">时钟</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=starfield\"><button type=\"button\">星空</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=molecules\"><button type=\"button\">分子</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=cube\"><button type=\"button\">立方体</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=heart\"><button type=\"button\">爱心</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=lorenz\"><button type=\"button\">Lorenz</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=boids\"><button type=\"button\">Boids</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=fireworks\"><button type=\"button\">烟花</button></a> ");
-    sendChunk(req, "<a href=\"/page?p=christmas\"><button type=\"button\">圣诞树</button></a>");
+    // Async page switch: <a href> + 303 redirect makes the browser reload
+    // this whole ~50-chunk page on every click (two connections, each with
+    // its own httpd task stack + lwIP PCB in DMA-capable RAM). fetch() keeps
+    // the page loaded, so a switch costs exactly one short request.
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('aquarium')\">鱼缸</button> ");
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('weather')\">天气</button> ");
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('coderain')\">代码雨</button> ");
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('clock')\">时钟</button> ");
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('starfield')\">星空</button> ");
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('molecules')\">分子</button> ");
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('cube')\">立方体</button> ");
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('heart')\">爱心</button> ");
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('lorenz')\">Lorenz</button> ");
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('boids')\">Boids</button> ");
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('fireworks')\">烟花</button> ");
+    sendChunk(req, "<button type=\"button\" onclick=\"pg('christmas')\">圣诞树</button>");
     sendChunk(req, "</td></tr>");
     sendChunk(req, "<tr><td>旋转 180°</td><td><input type=\"checkbox\" name=\"flip\" value=\"1\"");
     if (s.displayFlip180) sendChunk(req, " checked");
@@ -290,6 +300,14 @@ void sendPage(httpd_req_t* req, bool saved) {
     sendChunk(req, " · AP 密码：");
     sendChunk(req, s.apPass[0] != '\0' ? "已设置" : "开放");
     sendChunk(req, " · 192.168.4.1</p>");
+    // Give the async switch visible feedback: the old 303 reload at least
+    // showed a page refresh, so a silent fetch() with no response looked
+    // like a dead button when the request failed.
+    sendChunk(req, "<span id=\"pgs\" class=\"note\"></span>");
+    sendChunk(req, "<script>function pg(p){fetch('/page?p='+p).then(function(r)"
+                   "{msg(r.ok?'已切换':'切换失败')},function(){msg('切换失败')})}"
+                   "function msg(t){var e=document.getElementById('pgs');"
+                   "e.textContent=t;setTimeout(function(){e.textContent=''},1500)}</script>");
     sendChunk(req, "</body></html>");
     // End of chunked response.
     httpd_resp_send_chunk(req, NULL, 0);
@@ -604,7 +622,16 @@ esp_err_t handlePage(httpd_req_t* req) {
             setDevicePage(val);
         }
     }
-    redirectSaved(req);
+    // 204, not 303 + full page reload: the buttons use fetch(), so a
+    // switch must not trigger a second connection and the ~50-chunk HTML
+    // stream. Each connection costs a 4 KB httpd task stack + lwIP TCP
+    // PCB/send window in DMA-capable RAM; with TCP_MSL=60 s those blocks
+    // churn under repeated switching and fragment the DMA heap until
+    // the ~1.7 KB contiguous WiFi rx buffer can no longer be allocated
+    // (AP auth/DHCP fails with "wifi:mem fail").
+    httpd_resp_set_status(req, "204 No Content");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    httpd_resp_send(req, "", 0);
     return ESP_OK;
 }
 
@@ -630,6 +657,57 @@ esp_err_t handleStatus(httpd_req_t* req) {
         staCount);
     // Close after each response, like sendPage: an idle keep-alive socket
     // pins DMA buffers that AP auth/DHCP needs.
+    httpd_resp_set_hdr(req, "Connection", "close");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, buf, len);
+    return ESP_OK;
+}
+
+// Read-only heap-fragmentation diagnostics. free_blocks / allocated_blocks
+// show how many holes the allocator has, which dma_largest alone cannot:
+// AP auth needs a contiguous ~1.7 KB DMA block even when plenty of total
+// free bytes remain. No persistent state, same Connection: close rule.
+// Bounded append for the /heap JSON. Checking vsnprintf's return before it
+// reaches len means cap - len can never underflow into a huge size (and a
+// negative return can never wrap into a giant size_t). Returns false when
+// the buffer is full or formatting fails.
+static bool appendf(char* buf, size_t cap, size_t& len, const char* fmt, ...) {
+    if (len >= cap) return false;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf + len, cap - len, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= cap - len) return false;
+    len += (size_t)n;
+    return true;
+}
+
+static bool appendHeapInfo(char* buf, size_t cap, size_t& len, const char* name,
+                           uint32_t caps) {
+    multi_heap_info_t info = {};
+    heap_caps_get_info(&info, caps);
+    return appendf(buf, cap, len,
+        "\"%s\":{\"free\":%u,\"allocated\":%u,\"largest\":%u,\"min_free\":%u,"
+        "\"alloc_blocks\":%u,\"free_blocks\":%u,\"total_blocks\":%u},",
+        name, (unsigned)info.total_free_bytes, (unsigned)info.total_allocated_bytes,
+        (unsigned)info.largest_free_block,
+        (unsigned)heap_caps_get_minimum_free_size(caps),
+        (unsigned)info.allocated_blocks, (unsigned)info.free_blocks,
+        (unsigned)info.total_blocks);
+}
+
+esp_err_t handleHeap(httpd_req_t* req) {
+    char buf[768];
+    size_t len = 0;
+    bool ok = appendf(buf, sizeof(buf), len, "{\"uptime_ms\":%u,", (unsigned)nowMs());
+    ok = appendHeapInfo(buf, sizeof(buf), len, "dma", MALLOC_CAP_DMA) && ok;
+    ok = appendHeapInfo(buf, sizeof(buf), len, "default", MALLOC_CAP_DEFAULT) && ok;
+    ok = appendHeapInfo(buf, sizeof(buf), len, "rtcram", MALLOC_CAP_RTCRAM) && ok;
+    ok = appendf(buf, sizeof(buf), len, "\"page\":\"%s\"}\n", currentPageName()) && ok;
+    if (!ok) {
+        // Never send a half-written JSON if the format ever grows past 768 B.
+        len = (size_t)snprintf(buf, sizeof(buf), "{}\n");
+    }
     httpd_resp_set_hdr(req, "Connection", "close");
     httpd_resp_set_type(req, "application/json");
     httpd_resp_send(req, buf, len);
@@ -875,12 +953,14 @@ void wifi_portal_start() {
         httpd_uri_t cycleBg = {"/cycle-bg", HTTP_GET, handleCycleBg, nullptr};
         httpd_uri_t page = {"/page", HTTP_GET, handlePage, nullptr};
         httpd_uri_t status = {"/status", HTTP_GET, handleStatus, nullptr};
+        httpd_uri_t heap = {"/heap", HTTP_GET, handleHeap, nullptr};
         httpd_register_uri_handler(server, &root);
         httpd_register_uri_handler(server, &save);
         httpd_register_uri_handler(server, &feed);
         httpd_register_uri_handler(server, &cycleBg);
         httpd_register_uri_handler(server, &page);
         httpd_register_uri_handler(server, &status);
+        httpd_register_uri_handler(server, &heap);
         httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, handle404);
     }
 

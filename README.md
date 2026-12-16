@@ -45,7 +45,8 @@ least 8 chars; changing it reboots the board after the NVS save). The portal
 has four tables (Wi-Fi, weather, aquarium, device pages) in one save form:
 the device-pages table also switches pages and sets 180-degree rotation and
 left-right mirror. `/feed`, `/cycle-bg`, `/page` and the read-only `/status`
-(JSON diagnostics) are GET endpoints.
+and `/heap` (JSON diagnostics; `/heap` reports per-cap DMA/default/RTCRAM
+free, largest block and block counts) are GET endpoints.
 Saving a WiFi SSID enables STA (AP+STA); the timezone is fixed to China
 (UTC+8, `CST-8`) with no setting. Settings persist in NVS (namespace
 `ascii-aq`, dirty-saved 1.2 s after a change); the clock is intentionally not
@@ -60,13 +61,19 @@ Weather page: Amap live weather (today only), city/adcode auto-located by
 public IP (no city field on the portal), fetched over plain HTTP in a
 background task that starts only once STA is connected *and* the weather
 page is opened (the fetch's DNS/HTTP allocations still draw DMA during
-association, so the task waits until AP DHCP is done). An Amap
+association, so the task waits until AP DHCP is done). Fetches are throttled
+by a 15 min refresh / 60 s retry deadline that survives task restarts, so
+reopening the page repeatedly cannot trigger a new DNS/HTTP burst each time
+(it still fetches on the very first open and once the deadline expires).
+A STA reconnect invalidates the IP city cache but does not reset the
+deadline, so re-detection waits until the current deadline expires. An Amap
 Web-service key is set on the portal weather table.
 
 ## Display pages
 
 The BOOT button and the portal's device-pages buttons share these 12 pages;
-`/page?p=<name>` switches directly and `/status` reports the current one.
+`/page?p=<name>` switches directly (204 No Content; the buttons use
+`fetch()`, so no page reload) and `/status` reports the current one.
 
 | Page | What it shows | Based on | Preview |
 |---|---|---|---|
@@ -81,7 +88,7 @@ The BOOT button and the portal's device-pages buttons share these 12 pages;
 | `lorenz` | Lorenz attractor, 1000-point fixed-point trail | xanderchinxyz/OpenGhost (MIT) | <img src="docs/animations/lorenz.gif" width="120" alt="lorenz"> |
 | `boids` | Boids flocking with a static spatial grid | xanderchinxyz/OpenGhost (MIT) | <img src="docs/animations/boids.gif" width="120" alt="boids"> |
 | `fireworks` | Rockets, willow trails, warm-colour bursts and secondary breaks | Adafruit / Ladyada (MIT) | <img src="docs/animations/fireworks.gif" width="120" alt="fireworks"> |
-| `christmas` | Six-layer triangle tree, rainbow lights, gold star and falling snow | Bodmer's Xmas TFT sketch | <img src="docs/animations/christmas.gif" width="120" alt="christmas"> |
+| `christmas` | Snow-frosted tree with glowing warm lamps, ornaments, a gold star, a snow drift and three-depth falling snow | Bodmer's Xmas TFT sketch (reworked) | <img src="docs/animations/christmas.gif" width="120" alt="christmas"> |
 
 Previews are real frames, not mock-ups: `python3 tools/gifgen/make_gifs.py`
 compiles the project's own page sources on the host, captures the canvas as

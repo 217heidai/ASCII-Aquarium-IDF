@@ -20,8 +20,9 @@ import time
 import unittest
 
 # http.client connects directly: no HTTP_PROXY interception (502 on this
-# machine) and no automatic redirect following, so /page reads only its 303
-# instead of the whole chunked settings page on every switch.
+# machine). /page now answers 204 with no body: the portal's buttons use
+# fetch(), so a switch is one short request instead of a 303 plus the whole
+# chunked settings page (which fragmented DMA and broke AP auth).
 
 # Order matches README.md and the portal's "device page" button row.
 PAGES = [
@@ -46,14 +47,18 @@ class Device:
         self.host = host
         self.timeout = timeout
 
-    def get(self, path):
+    def get_full(self, path):
         conn = http.client.HTTPConnection(self.host, timeout=self.timeout)
         try:
             conn.request("GET", path)
             resp = conn.getresponse()
-            return resp.status, resp.read().decode("utf-8", "replace")
+            return resp.status, resp.read().decode("utf-8", "replace"), dict(resp.getheaders())
         finally:
             conn.close()
+
+    def get(self, path):
+        code, body, _ = self.get_full(path)
+        return code, body
 
     def status(self):
         code, body = self.get("/status")
@@ -62,12 +67,19 @@ class Device:
         return json.loads(body)
 
     def set_page(self, name):
-        # /page answers 303 -> /?saved=1; we stop at the 303.
+        # /page must answer 204 No Content: no redirect, no HTML body. A
+        # 303 would reload the ~50-chunk settings page on every switch and
+        # fragment DMA (the bug this firmware was fixed for), so accept
+        # nothing else here.
         started = time.monotonic()
-        code, body = self.get("/page?p=" + name)
+        code, body, hdrs = self.get_full("/page?p=" + name)
         elapsed = time.monotonic() - started
-        if code not in (200, 303):
+        if code != 204:
             raise AssertionError("/page?p=%s returned %d: %s" % (name, code, body[:200]))
+        if body:
+            raise AssertionError("/page?p=%s returned a body: %s" % (name, body[:200]))
+        if any(k.lower() == "location" for k in hdrs):
+            raise AssertionError("/page?p=%s redirected" % name)
         return elapsed
 
 
@@ -103,7 +115,7 @@ class DeviceTests(unittest.TestCase):
     def test_root_lists_every_page(self):
         _, body = DEV.get("/")
         for name in PAGES:
-            self.assertIn('/page?p=' + name, body, "missing web button for " + name)
+            self.assertIn("pg('%s')" % name, body, "missing web button for " + name)
 
     def test_every_page_switches(self):
         for name in PAGES:
@@ -130,6 +142,12 @@ class DeviceTests(unittest.TestCase):
         s = DEV.status()
         self.assertEqual(s["page"], PAGES[(3 * len(PAGES) - 1) % len(PAGES)])
         self.assertGreaterEqual(s["uptime_ms"], first, "uptime went backwards: device rebooted")
+        # AP auth/DHCP needs a contiguous ~1.7 KB DMA block (the WiFi static
+        # rx buffer). Rapid switching must never fragment the heap below it.
+        self.assertGreaterEqual(
+            s["dma_largest"], 1700,
+            "DMA too fragmented after rapid switching: largest=%d" % s["dma_largest"],
+        )
 
     def test_animation_pages_keep_dma_headroom(self):
         # Regression for "AP won't connect / phone gets no IP": on the C6
@@ -233,6 +251,38 @@ class DeviceTests(unittest.TestCase):
                     "cycle %d leaked RTCRAM: base=%d now=%d"
                     % (i, base, s["rtcram_free"]),
                 )
+
+    def test_weather_reopen_does_not_refetch(self):
+        # Regression for the fetch deadline surviving task restarts. Once a
+        # fetch cycle has run, reopening the page must NOT allocate the 2 KB
+        # RTCRAM response buffer again: that would mean another DNS/HTTP
+        # burst (IP adcode + live weather) on every switch, which churns
+        # lwIP/DMA allocations down to <1.7 KB and breaks AP auth.
+        if not DEV.status()["sta_connected"]:
+            self.skipTest("no STA connection, so the weather task never starts")
+        DEV.set_page("aquarium")
+        time.sleep(1.5)
+        base = DEV.status()["rtcram_free"]
+        # Warm-up cycle: the first fetch sets the 15 min / 60 s deadline.
+        DEV.set_page("weather")
+        time.sleep(2.0)
+        DEV.set_page("aquarium")
+        self.wait_for_rtcram(base)
+        for i in range(3):
+            with self.subTest(cycle=i):
+                DEV.set_page("weather")
+                time.sleep(0.8)
+                s = DEV.status()
+                # Task stack (2048 B) + TCB only; no 2048 B response buffer.
+                self.assertGreaterEqual(
+                    s["rtcram_free"], base - 3000,
+                    "cycle %d refetched (response buffer allocated): base=%d now=%d"
+                    % (i, base, s["rtcram_free"]),
+                )
+                self.assertGreaterEqual(s["dma_largest"], 1700,
+                                        "cycle %d fragmented DMA" % i)
+                DEV.set_page("aquarium")
+                self.wait_for_rtcram(base)
 
     def test_status_is_read_only(self):
         before = DEV.status()["page"]
