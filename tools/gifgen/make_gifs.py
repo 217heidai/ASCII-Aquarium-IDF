@@ -129,19 +129,23 @@ def check_christmas(raw):
         return r >= 180 and g >= 180 and b >= 170 and abs(r - g) < 40
 
     cx = SCREEN_W // 2
-    # Trunk: 11 px wide and the same width top to bottom, spanning the gap
-    # between the lowest skirt (196) and the snow line (217). Allow one or two
-    # flakes to sit on it in this frame.
+    # Trunk: 19 px wide and the same width top to bottom, spanning the gap
+    # between the lowest skirt (196) and the snow line (217). Allow a few
+    # flakes (and the dim outer shading) in this frame. The cx+-8 pixels only
+    # carry bark at this width, and cx+-10 never does: together they pin the
+    # width against both thinning back to 15 px and flaring out to 21 px.
     for y in (200, 205, 212, 215):
-        bark = sum(is_bark(px[y * SCREEN_W + x]) for x in range(cx - 5, cx + 6))
-        assert bark >= 9, "christmas trunk missing/narrowed at y=%d (%d/11 bark)" % (y, bark)
-        assert not is_bark(px[y * SCREEN_W + cx - 6]), "christmas trunk flared at y=%d" % y
-        assert not is_bark(px[y * SCREEN_W + cx + 6]), "christmas trunk flared at y=%d" % y
+        bark = sum(is_bark(px[y * SCREEN_W + x]) for x in range(cx - 9, cx + 10))
+        assert bark >= 15, "christmas trunk missing/narrowed at y=%d (%d/19 bark)" % (y, bark)
+        assert is_bark(px[y * SCREEN_W + cx - 8]), "christmas trunk thinner than 19 px at y=%d" % y
+        assert is_bark(px[y * SCREEN_W + cx + 8]), "christmas trunk thinner than 19 px at y=%d" % y
+        assert not is_bark(px[y * SCREEN_W + cx - 10]), "christmas trunk flared at y=%d" % y
+        assert not is_bark(px[y * SCREEN_W + cx + 10]), "christmas trunk flared at y=%d" % y
     # Snow line sits at 217: bright crest below it, bark above it.
     assert not is_snow(px[216 * SCREEN_W + cx]), "christmas snow line moved up"
     crest = sum(is_snow(px[y * SCREEN_W + cx]) for y in (218, 219, 220, 221, 222))
     assert crest >= 4, "christmas shallow snow drift missing (%d/5 bright)" % crest
-    print("christmas self-check: shallow drift at 217, 11 px constant trunk")
+    print("christmas self-check: shallow drift at 217, 19 px constant trunk")
 
 
 def build_host_lvgl(tmp):

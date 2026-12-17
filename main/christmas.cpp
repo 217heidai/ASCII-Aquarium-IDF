@@ -228,7 +228,7 @@ static void draw_ground(uint16_t* buf) {
 static void draw_trunk(uint16_t* buf) {
     const int y0 = kBaseY - 4;              // tucked under the last skirt
     const int y1 = ground_top(kCX) + 2;      // buried in the drift
-    const int half = 5;                      // same width top to bottom
+    const int half = 9;                      // 19 px wide, same width top to bottom
     for (int y = y0; y <= y1 && y <= kViewB; ++y) {
         for (int dx = -half; dx <= half; ++dx) {
             int x = kCX + dx;
